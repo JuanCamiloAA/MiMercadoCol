@@ -35,7 +35,7 @@ class Sale extends Model
 
     protected $fillable = [
         'company_id', 'store_id', 'register_session_id', 'customer_id', 'user_id', 'seller_employee_id',
-        'authorized_by_user_id', 'number',
+        'authorized_by_user_id', 'number', 'legacy_number',
         'channel', 'status', 'subtotal', 'tax_total', 'discount_total', 'rounding_total', 'total', 'paid_total',
         'due_total', 'due_date', 'note', 'sold_at', 'cancelled_at', 'cancelled_by_user_id', 'cancel_reason',
     ];

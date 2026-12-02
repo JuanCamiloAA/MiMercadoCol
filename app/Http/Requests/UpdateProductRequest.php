@@ -26,6 +26,7 @@ class UpdateProductRequest extends FormRequest
             'category_id' => ['required', 'integer', Rule::exists('categories', 'id')->where(fn ($query) => $query->where('company_id', $companyId))],
             'supplier_id' => ['nullable', 'integer', Rule::exists('suppliers', 'id')->where(fn ($query) => $query->where('company_id', $companyId))],
             'name' => ['required', 'string', 'max:120'],
+            'general_description' => ['nullable', 'string', 'max:'.Product::GENERAL_DESCRIPTION_MAX],
             'sku' => [
                 'required', 'string', 'max:40',
                 Rule::unique('products', 'sku')->ignore($productId)->where(fn ($query) => $query->where('company_id', $companyId))->whereNull('deleted_at'),
@@ -62,6 +63,7 @@ class UpdateProductRequest extends FormRequest
         return [
             'category_id.required' => 'Elige la categoria.',
             'name.required' => 'El nombre es obligatorio.',
+            'general_description.max' => 'La descripción general admite hasta '.Product::GENERAL_DESCRIPTION_MAX.' caracteres.',
             'sku.unique' => 'Ya hay un articulo con ese SKU.',
             'barcode.unique' => 'Ya hay un articulo con ese codigo de barras.',
             'tax_rate.in' => 'El IVA solo puede ser 0, 5 o 19.',

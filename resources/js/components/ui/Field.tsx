@@ -78,14 +78,15 @@ interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
     label?: string;
     hint?: string;
     error?: string;
+    containerClassName?: string;
 }
 
-export function Textarea({ label, hint, error, required, className, ...props }: TextareaProps) {
+export function Textarea({ label, hint, error, required, className, containerClassName, ...props }: TextareaProps) {
     const generatedId = useId();
     const id = props.id ?? generatedId;
 
     return (
-        <Field label={label} hint={hint} error={error} required={required} htmlFor={id}>
+        <Field label={label} hint={hint} error={error} required={required} htmlFor={id} className={containerClassName}>
             <textarea id={id} className={cn(CONTROL, 'min-h-[5.25rem] py-2.5', error && 'border-[var(--danger)]', className)} {...props} />
         </Field>
     );

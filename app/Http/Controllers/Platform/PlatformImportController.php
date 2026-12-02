@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Platform;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Platform\PreviewPlatformImportRequest;
+use App\Imports\DocumentImport;
 use App\Models\Company;
 use App\Models\PlatformImportBatch;
 use App\Services\Platform\PlatformImportService;
@@ -35,10 +36,18 @@ class PlatformImportController extends Controller
                         'label' => $import->title(),
                         'description' => $import->description(),
                         'needs_company' => PlatformImportService::needsCompany($type),
+                        'is_document' => PlatformImportService::isDocument($type),
                         'columns' => collect($import->columns())->map(fn (string $hint, string $name) => [
                             'name' => $name,
                             'hint' => $hint,
                             'required' => in_array($name, $import->required(), true),
+                            // Del documento y no del renglon: basta en una de sus filas.
+                            'per_document' => $import instanceof DocumentImport && in_array($name, $import->headerColumns(), true),
+                            // Basta esta o la otra (el SKU o el codigo de barras).
+                            'either_with' => array_values(array_diff(
+                                collect($import->eitherOf())->first(fn (array $group) => in_array($name, $group, true)) ?? [],
+                                [$name],
+                            )),
                         ])->values()->all(),
                         'notes' => $import->notes(),
                     ];
@@ -91,6 +100,8 @@ class PlatformImportController extends Controller
             'company' => $batch->company?->name,
             'filename' => $batch->original_filename,
             'rows' => $result['rows'],
+            'documents' => $result['documents'],
+            'rows_success' => $result['rows_success'],
             'created' => $result['created'],
             'updated' => $result['updated'],
             'skipped' => $result['skipped'],

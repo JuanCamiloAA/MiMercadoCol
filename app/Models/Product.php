@@ -46,6 +46,9 @@ class Product extends Model
     /** @var array<int, string> */
     public const TAX_LABELS = [0 => 'Exento (0 %)', 5 => 'IVA 5 %', 19 => 'IVA 19 %'];
 
+    /** Tope de `general_description`, el mismo de la columna (tambien en `product_families`). */
+    public const GENERAL_DESCRIPTION_MAX = 250;
+
     public const SOURCE_MANUAL = 'manual';
 
     public const SOURCE_API = 'api';
@@ -61,7 +64,7 @@ class Product extends Model
 
     protected $fillable = [
         'company_id', 'category_id', 'supplier_id', 'product_family_id', 'variant_value_1_id', 'variant_value_2_id',
-        'variant_key', 'variant_label', 'variant_sort', 'name', 'sku', 'barcode', 'brand', 'unit',
+        'variant_key', 'variant_label', 'variant_sort', 'name', 'general_description', 'sku', 'barcode', 'brand', 'unit',
         'sold_by_weight', 'content_amount', 'content_unit', 'purchase_pack_size', 'reorder_multiplier',
         'cost', 'price', 'wholesale_price',
         'online_price', 'tax_rate', 'min_stock', 'track_lots', 'allow_negative_stock',

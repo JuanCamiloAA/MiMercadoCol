@@ -32,6 +32,7 @@ abstract class ProductFamilyRequest extends FormRequest
 
         return [
             'name' => ['required', 'string', 'max:160'],
+            'general_description' => ['nullable', 'string', 'max:'.Product::GENERAL_DESCRIPTION_MAX],
             'code' => ['nullable', 'string', 'max:40', ScanCodeGuard::familyRule($companyId, $this->familyId())],
             'category_id' => ['required', 'integer', $inCompany('categories')],
             'brand' => ['nullable', 'string', 'max:60'],
@@ -80,6 +81,7 @@ abstract class ProductFamilyRequest extends FormRequest
     {
         return [
             'name.required' => 'El nombre es obligatorio.',
+            'general_description.max' => 'La descripción general admite hasta '.Product::GENERAL_DESCRIPTION_MAX.' caracteres.',
             'category_id.required' => 'Elige la categoría.',
             'tax_rate.in' => 'El IVA solo puede ser 0, 5 o 19.',
             'attribute_1_id.required' => 'Elige al menos una característica: volumen, peso, sabor, talla…',

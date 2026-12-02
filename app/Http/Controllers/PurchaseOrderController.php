@@ -56,7 +56,9 @@ class PurchaseOrderController extends Controller
             ->where('company_id', $companyId)
             ->with(['supplier:id,name', 'store:id,name', 'user:id,name,last_name', 'paymentTerm:id,name'])
             ->withCount('items')
-            ->when($filters['search'], fn ($query, $search) => $query->where('code', 'like', "%{$search}%"))
+            ->when($filters['search'], fn ($query, $search) => $query->where(fn ($inner) => $inner
+                ->where('code', 'like', "%{$search}%")
+                ->orWhere('legacy_number', 'like', "%{$search}%")))
             ->when($filters['status'], fn ($query, $status) => $query->where('status', $status))
             ->when($filters['supplier'], fn ($query, $supplier) => $query->where('supplier_id', $supplier))
             ->orderByDesc('created_at')
@@ -419,6 +421,7 @@ class PurchaseOrderController extends Controller
             'order' => [
                 'id' => $order->id,
                 'code' => $order->code,
+                'legacy_number' => $order->legacy_number,
                 'status' => $order->status,
                 'status_label' => $order->statusLabel(),
                 'supplier' => [

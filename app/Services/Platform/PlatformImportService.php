@@ -3,8 +3,14 @@
 namespace App\Services\Platform;
 
 use App\Imports\CompanyImport;
+use App\Imports\CustomerBalanceImport;
+use App\Imports\DocumentImport;
 use App\Imports\ImportRegistry;
 use App\Imports\MasterImport;
+use App\Imports\OpeningStockImport;
+use App\Imports\OpenPurchaseOrderImport;
+use App\Imports\SaleReturnHistoryImport;
+use App\Imports\SalesHistoryImport;
 use App\Models\AccessLog;
 use App\Models\PlatformImportBatch;
 use App\Models\User;
@@ -36,11 +42,32 @@ class PlatformImportService
     public function __construct(protected MasterImportService $imports) {}
 
     /**
+     * Saldos y movimientos del sistema anterior. Van despues de las maestras porque las buscan
+     * (articulos, clientes, proveedores, sedes), y entre si en el orden en que se cargan: las
+     * devoluciones buscan las ventas. Solo existen aqui: migrar una empresa es tarea de plataforma.
+     *
+     * @var array<string, class-string<DocumentImport>>
+     */
+    public const DOCUMENTS = [
+        'opening_stock' => OpeningStockImport::class,
+        'customer_balances' => CustomerBalanceImport::class,
+        'sales_history' => SalesHistoryImport::class,
+        'sale_returns_history' => SaleReturnHistoryImport::class,
+        'open_purchase_orders' => OpenPurchaseOrderImport::class,
+    ];
+
+    /**
      * @return array<string, class-string<MasterImport>>
      */
     public static function types(): array
     {
-        return ['companies' => CompanyImport::class] + ImportRegistry::IMPORTS;
+        return ['companies' => CompanyImport::class] + ImportRegistry::IMPORTS + self::DOCUMENTS;
+    }
+
+    /** Si el tipo es de documentos (saldos y movimientos) y no de maestras. */
+    public static function isDocument(string $type): bool
+    {
+        return array_key_exists($type, self::DOCUMENTS);
     }
 
     public static function supports(string $type): bool
@@ -118,8 +145,9 @@ class PlatformImportService
             return $batch;
         }
 
-        $success = $result['created'] + $result['updated'];
-        $failed = $result['skipped'];
+        // Filas siempre, para que «Entraron» y «Omitidas» sumen «Filas» aunque se cuenten documentos.
+        $success = $result['rows_success'];
+        $failed = $result['rows_failed'];
 
         $batch->forceFill([
             'status' => match (true) {
@@ -131,7 +159,9 @@ class PlatformImportService
             'rows_success' => $success,
             'rows_failed' => $failed,
             'error_report_path' => $result['failures'] !== [] ? $this->errorReport($batch, $source, $result['failures']) : null,
-            'message' => "{$result['created']} nuevos, {$result['updated']} actualizados, {$failed} omitidos.",
+            'message' => $result['documents'] !== null
+                ? "{$result['created']} ".($result['created'] === 1 ? 'documento nuevo' : 'documentos nuevos').", {$result['skipped']} omitidos."
+                : "{$result['created']} nuevos, {$result['updated']} actualizados, {$result['skipped']} omitidos.",
             'finished_at' => now(),
         ])->save();
 
@@ -141,7 +171,8 @@ class PlatformImportService
             'company_id' => $batch->company_id,
             'created' => $result['created'],
             'updated' => $result['updated'],
-            'skipped' => $failed,
+            'skipped' => $result['skipped'],
+            'rows_failed' => $failed,
         ]);
 
         return $batch;

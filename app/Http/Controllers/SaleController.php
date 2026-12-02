@@ -59,6 +59,7 @@ class SaleController extends Controller
             ->whereBetween('sold_at', [$from->copy()->startOfDay(), $to->copy()->endOfDay()])
             ->when($filters['search'], fn ($query, $search) => $query->where(function ($inner) use ($search) {
                 $inner->where('number', 'like', "%{$search}%")
+                    ->orWhere('legacy_number', 'like', "%{$search}%")
                     ->orWhereHas('customer', fn ($customer) => $customer->where('name', 'like', "%{$search}%"));
             }))
             ->when($filters['status'], fn ($query, $status) => $query->where('status', $status))
@@ -135,6 +136,7 @@ class SaleController extends Controller
             'sale' => [
                 'id' => $sale->id,
                 'number' => $sale->number,
+                'legacy_number' => $sale->legacy_number,
                 'status' => $sale->status,
                 'status_label' => $sale->statusLabel(),
                 'channel_label' => $sale->channel === Sale::CHANNEL_POS ? 'Mostrador' : 'Tienda en linea',

@@ -177,6 +177,7 @@ class ProductController extends Controller
 
         return Inertia::render('Products/Show', [
             'product' => array_merge($this->present($product, $canViewCost), [
+                'general_description' => $product->general_description,
                 'description' => $product->description,
                 'barcode' => $product->barcode,
                 'brand' => $product->brand,
@@ -215,6 +216,7 @@ class ProductController extends Controller
                 'category_id' => $product->category_id,
                 'supplier_id' => $product->supplier_id,
                 'name' => $product->name,
+                'general_description' => $product->general_description,
                 'sku' => $product->sku,
                 'barcode' => $product->barcode,
                 'brand' => $product->brand,
@@ -256,7 +258,8 @@ class ProductController extends Controller
         $data = $request->validated();
 
         // Lo comun de un subarticulo lo escribe solo `ProductFamilyService`: el nombre compuesto,
-        // la categoria, la marca, el proveedor principal y el IVA se editan en el principal.
+        // la categoria, la marca, el proveedor principal, el IVA y la descripcion general se
+        // editan en el principal.
         if ($product->product_family_id !== null) {
             $data = array_diff_key($data, array_flip(['name', ...ProductFamilyService::COMMON]));
         }
@@ -392,8 +395,8 @@ class ProductController extends Controller
             $handle = fopen('php://output', 'wb');
             fwrite($handle, "\xEF\xBB\xBF");
 
-            // Las ultimas cinco son las de la importacion: exportar y volver a importar da lo mismo.
-            $header = ['SKU', 'Codigo de barras', 'Nombre', 'Marca', 'Categoria', 'Proveedor', 'Unidad', 'IVA', 'Precio', 'Minimo', 'Activo', 'Articulo principal', 'Atributo 1', 'Valor 1', 'Atributo 2', 'Valor 2'];
+            // Las ultimas seis son las de la importacion: exportar y volver a importar da lo mismo.
+            $header = ['SKU', 'Codigo de barras', 'Nombre', 'Marca', 'Categoria', 'Proveedor', 'Unidad', 'IVA', 'Precio', 'Minimo', 'Activo', 'Articulo principal', 'Atributo 1', 'Valor 1', 'Atributo 2', 'Valor 2', 'Descripcion general'];
 
             if ($canViewCost) {
                 array_splice($header, 8, 0, 'Costo');
@@ -419,6 +422,7 @@ class ProductController extends Controller
                     $product->family ? $product->value1?->value : null,
                     $product->family?->attribute2?->name,
                     $product->family ? $product->value2?->value : null,
+                    $product->general_description,
                 ];
 
                 if ($canViewCost) {

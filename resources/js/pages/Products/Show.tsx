@@ -34,6 +34,7 @@ interface ProductShowProps {
         is_featured: boolean;
         track_lots: boolean;
         allow_negative_stock: boolean;
+        general_description: string | null;
         description: string | null;
         category: { id: number; name: string } | null;
         supplier: { id: number; name: string; contact_name: string | null; phone: string | null } | null;
@@ -156,6 +157,7 @@ export default function ProductShow({ product, stocks, salesTrend, movements, ca
                             {product.track_lots && <Badge tone="neutral">Controla lotes</Badge>}
                         </div>
 
+                        {product.general_description && <p className="mt-3 text-[0.84375rem] leading-relaxed text-[var(--text)]">{product.general_description}</p>}
                         {product.description && <p className="mt-3 text-[0.8125rem] leading-relaxed text-[var(--muted)]">{product.description}</p>}
                     </Card>
 

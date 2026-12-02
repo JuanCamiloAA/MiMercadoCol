@@ -391,6 +391,27 @@ leyendo el código.
 - **Carga masiva**: `MasterImportService::run()` guarda cada fila en su propio punto de guardado y con
   `dryRun` es la vista previa. Nada con efectos fuera de la base (correos, archivos) va en `created()`
   sin `DB::afterCommit`: en la vista previa todo se deshace y no debe salir ningun correo.
+- **Saldos y movimientos del sistema anterior** (`PlatformImportService::DOCUMENTS`, solo en la carga masiva de
+  plataforma): inventario inicial, saldos de clientes, ventas, devoluciones de venta y ordenes de compra abiertas. Son
+  `DocumentImport`: las filas con la misma `documentKey()` son un documento, que entra entero o no entra; lo que es del
+  documento (fecha, proveedor) va en `headerColumns()` y basta en una fila, y otra fila que lo contradiga lo tumba
+  (`header()`). Se cuentan documentos, pero `rows_success`/`rows_failed` siguen siendo filas. Nada se actualiza: lo
+  que ya entro se omite, asi volver a subir el archivo no duplica. El articulo va por `sku` o por `codigo_barras`
+  (basta uno: `eitherOf()` con `DocumentImport::PRODUCT_COLUMNS`, y `productFromRow()`); el codigo de barras perdona
+  los ceros que Excel se come y el UPC de 12, pero una notacion cientifica se rechaza porque ya perdio digitos.
+- **Numero anterior**: ventas, devoluciones, saldos y ordenes importadas sacan su numero del consecutivo (prefijo
+  `IMP` en ventas, `EM-` en compras) y guardan el del sistema anterior en `legacy_number` (unico por empresa). Nunca
+  pongas el numero importado en `number`/`code`: el dia que el consecutivo llegara a el, la venta nueva reventaria.
+- **Ventas importadas no pasan por `SaleService::create`**: alla van las promociones de hoy, el cupo, el tope del
+  cajero y el descuento de inventario, y nada de eso aplica a lo que ya paso. Van por `HistoricalSaleService` (sin
+  turno de caja, sin mover inventario, costo actual del articulo). La cartera inicial es una venta a credito con una
+  linea «Saldo inicial» sin articulo y sin IVA. Las devoluciones si van por `SaleService::refund`, con
+  `move_stock: false` y `relieve_credit: false`: el `saldo_pendiente` de la venta importada ya llega neto.
+- **Inventario inicial**: ajuste del kardex, solo en una bodega donde el articulo no tiene movimientos (corregir una
+  existencia viva es un ajuste). Con costo recalcula el costo promedio: es la valoracion de apertura, la otra puerta
+  ademas de la compra. Lo ya recibido de una orden abierta importada no entra: esta en ese inventario.
+- **Carga masiva y empresa elegida**: `MasterImportService::run` corre dentro de `TenantContext::within($empresa)`,
+  porque los servicios consultan con `CompanyScope` y el super usuario puede tener otra empresa elegida arriba.
 - **Cliente de la caja que se registra en linea**: nunca se le pone contraseña directo; se activa con el
   codigo que llega al correo de su ficha (`CustomerRegisterController`).
 - **Devoluciones a proveedor**: `SupplierReturnService` es el unico camino. El borrador no mueve nada;
@@ -598,8 +619,10 @@ leyendo el código.
   se compra. Cada subarticulo es una fila normal de `products` (`product_family_id`, `variant_value_1_id/2_id`,
   `variant_key`, `variant_label`). Caja, compras, inventario, lotes, servicios, pedidos y devoluciones trabajan
   por subarticulo sin saber de familias. Nunca metas el principal en `products`.
-- **Lo comun lo escribe solo `ProductFamilyService`**: categoria, marca, proveedor principal, IVA y el nombre
-  compuesto se copian a cada subarticulo porque medio sistema los lee de `products`. Si editas un subarticulo
+- **Lo comun lo escribe solo `ProductFamilyService`**: categoria, marca, proveedor principal, IVA, descripcion
+  general (`general_description`, hasta 250) y el nombre compuesto se copian a cada subarticulo porque medio
+  sistema los lee de `products`. La `description` larga (la de la tienda) no es comun: cada subarticulo puede
+  tener la suya. Si editas un subarticulo
   por otro camino, esas columnas no se tocan. Crear, convertir, agrupar, separar, deshacer, importar
   (`placeImported`) y publicar la tarjeta (`setFlag`) pasan por ahi.
 - **Nulos y defectos en la matriz**: una casilla vacia llega como `null`; en una columna sin nulos

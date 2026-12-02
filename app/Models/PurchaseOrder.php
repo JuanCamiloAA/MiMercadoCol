@@ -51,7 +51,7 @@ class PurchaseOrder extends Model
     ];
 
     protected $fillable = [
-        'company_id', 'store_id', 'warehouse_id', 'supplier_id', 'payment_term_id', 'parent_order_id', 'supplier_return_id', 'code', 'status',
+        'company_id', 'store_id', 'warehouse_id', 'supplier_id', 'payment_term_id', 'parent_order_id', 'supplier_return_id', 'code', 'legacy_number', 'status',
         'expected_at', 'received_at', 'due_at', 'subtotal', 'tax_total', 'total', 'suggested_total',
         'source', 'user_id', 'note',
     ];

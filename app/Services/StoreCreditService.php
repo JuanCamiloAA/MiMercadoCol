@@ -33,11 +33,12 @@ class StoreCreditService
     }
 
     /**
-     * Abona saldo. El vencimiento sale de Ajustes (`returns.store_credit_days`) salvo que se diga.
+     * Abona saldo. El vencimiento sale de Ajustes (`returns.store_credit_days`) salvo que se diga
+     * con `$expiresAt` (el saldo inicial trae el suyo del sistema anterior).
      *
      * @param  array{customer_return_id?: int|null, sale_id?: int|null, order_id?: int|null}  $refs
      */
-    public function grant(Customer $customer, int $amount, string $type, array $refs, ?User $user, string $note): StoreCreditMovement
+    public function grant(Customer $customer, int $amount, string $type, array $refs, ?User $user, string $note, ?\DateTimeInterface $expiresAt = null): StoreCreditMovement
     {
         if ($amount <= 0) {
             throw ValidationException::withMessages(['store_credit' => ['El saldo a abonar debe ser mayor que cero.']]);
@@ -47,7 +48,7 @@ class StoreCreditService
             throw ValidationException::withMessages(['customer_id' => ['Al consumidor final no se le abona saldo a favor: elige la ficha del cliente.']]);
         }
 
-        return DB::transaction(function () use ($customer, $amount, $type, $refs, $user, $note) {
+        return DB::transaction(function () use ($customer, $amount, $type, $refs, $user, $note, $expiresAt) {
             $locked = $this->lock($customer);
             $days = (int) $this->settings->get($locked->company_id, 'returns.store_credit_days');
 
@@ -57,7 +58,9 @@ class StoreCreditService
                 'type' => $type,
                 'amount' => $amount,
                 'remaining' => $amount,
-                'expires_at' => $days > 0 ? CarbonImmutable::now()->addDays($days)->endOfDay() : null,
+                'expires_at' => $expiresAt !== null
+                    ? CarbonImmutable::instance($expiresAt)->endOfDay()
+                    : ($days > 0 ? CarbonImmutable::now()->addDays($days)->endOfDay() : null),
                 'customer_return_id' => $refs['customer_return_id'] ?? null,
                 'sale_id' => $refs['sale_id'] ?? null,
                 'order_id' => $refs['order_id'] ?? null,

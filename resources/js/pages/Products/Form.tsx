@@ -8,6 +8,7 @@ import { Checkbox, Input, Select, Textarea } from '@/components/ui/Field';
 import { PageHeader } from '@/components/ui/Misc';
 import AppLayout from '@/layouts/AppLayout';
 import { money, percent } from '@/lib/format';
+import { GENERAL_DESCRIPTION_MAX } from '@/lib/products';
 
 interface ProductFormProps {
     mode: 'create' | 'edit';
@@ -16,6 +17,7 @@ interface ProductFormProps {
         category_id: number;
         supplier_id: number | null;
         name: string;
+        general_description: string | null;
         sku: string;
         barcode: string | null;
         brand: string | null;
@@ -65,6 +67,7 @@ export default function ProductForm({ mode, product, categories, suppliers, stor
         category_id: product?.category_id ?? (categories[0]?.value ?? 0),
         supplier_id: product?.supplier_id ?? '',
         name: product?.name ?? '',
+        general_description: product?.general_description ?? '',
         sku: product?.sku ?? '',
         barcode: product?.barcode ?? '',
         brand: product?.brand ?? '',
@@ -153,7 +156,7 @@ export default function ProductForm({ mode, product, categories, suppliers, stor
                 <div className="mb-4 flex flex-wrap items-center gap-2 rounded-control border border-[var(--line)] bg-[var(--surface-2)] px-4 py-3 text-[0.8125rem]">
                     <span>
                         Subartículo de <strong>{family.name}</strong>
-                        {family.label ? ` — ${family.label}` : ''}. El nombre, la categoría, la marca, el proveedor y el IVA se editan en el artículo principal.
+                        {family.label ? ` — ${family.label}` : ''}. El nombre, la descripción general, la categoría, la marca, el proveedor y el IVA se editan en el artículo principal.
                     </span>
                     <ButtonLink href={route('products.families.edit', family.id)} variant="secondary" size="sm" className="ml-auto">
                         Editar el principal
@@ -173,6 +176,17 @@ export default function ProductForm({ mode, product, categories, suppliers, stor
                                 disabled={Boolean(family)}
                                 onChange={(event) => setData('name', event.target.value)}
                                 error={errors.name}
+                                containerClassName="sm:col-span-2"
+                            />
+                            <Textarea
+                                label="Descripción general"
+                                rows={2}
+                                maxLength={GENERAL_DESCRIPTION_MAX}
+                                value={data.general_description}
+                                disabled={Boolean(family)}
+                                onChange={(event) => setData('general_description', event.target.value)}
+                                error={errors.general_description}
+                                hint={`Resumen del artículo, aparte del nombre. ${data.general_description.length}/${GENERAL_DESCRIPTION_MAX}`}
                                 containerClassName="sm:col-span-2"
                             />
                             <Input label="SKU" required value={data.sku} onChange={(event) => setData('sku', event.target.value)} error={errors.sku} />
@@ -222,7 +236,8 @@ export default function ProductForm({ mode, product, categories, suppliers, stor
                                 value={data.description}
                                 onChange={(event) => setData('description', event.target.value)}
                                 error={errors.description}
-                                className="sm:col-span-2"
+                                hint="Texto largo para la ficha de la tienda en línea."
+                                containerClassName="sm:col-span-2"
                             />
                         </div>
                     </Card>

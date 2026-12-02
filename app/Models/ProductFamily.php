@@ -24,7 +24,7 @@ class ProductFamily extends Model
     use BelongsToCompany, SoftDeletes;
 
     protected $fillable = [
-        'company_id', 'code', 'name', 'slug', 'description', 'category_id', 'brand', 'supplier_id', 'tax_rate',
+        'company_id', 'code', 'name', 'general_description', 'slug', 'description', 'category_id', 'brand', 'supplier_id', 'tax_rate',
         'attribute_1_id', 'attribute_2_id', 'default_variant_id', 'is_active', 'is_online_visible', 'is_featured',
     ];
 

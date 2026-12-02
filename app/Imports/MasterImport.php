@@ -38,6 +38,17 @@ abstract class MasterImport
     abstract public function required(): array;
 
     /**
+     * Grupos de columnas de los que basta una, como el SKU o el codigo de barras del articulo: el
+     * archivo trae al menos una columna de cada grupo y cada fila al menos un valor.
+     *
+     * @return list<list<string>>
+     */
+    public function eitherOf(): array
+    {
+        return [];
+    }
+
+    /**
      * Fila de ejemplo, en el mismo orden de `columns()`.
      *
      * @return list<string>

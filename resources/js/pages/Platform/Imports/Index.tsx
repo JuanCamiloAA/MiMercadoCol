@@ -16,7 +16,13 @@ interface ImportType {
     label: string;
     description: string;
     needs_company: boolean;
-    columns: { name: string; hint: string; required: boolean }[];
+    /** Saldos y movimientos: varias filas por documento, y se cuentan documentos. */
+    is_document: boolean;
+    /**
+     * `per_document`: obligatoria, pero basta en una fila del documento (la fecha, el proveedor).
+     * `either_with`: basta esta o alguna de esas (el SKU o el código de barras).
+     */
+    columns: { name: string; hint: string; required: boolean; per_document: boolean; either_with: string[] }[];
     notes: string[];
 }
 
@@ -44,6 +50,9 @@ interface Preview {
     company: string | null;
     filename: string;
     rows: number;
+    /** Cuántos documentos armaron las filas; null en una carga de maestras. */
+    documents: number | null;
+    rows_success: number;
     created: number;
     updated: number;
     skipped: number;
@@ -81,6 +90,13 @@ export default function PlatformImports({ types, companies, batches, preview }: 
     const canRun = can('platform.imports.run');
     const form = useForm<{ type: string; company_id: string; file: File | null }>({ type: types[0]?.value ?? '', company_id: '', file: null });
     const current = useMemo(() => types.find((type) => type.value === form.data.type), [types, form.data.type]);
+    const groups = useMemo(
+        () => [
+            { title: 'Empresas y maestras', types: types.filter((type) => !type.is_document) },
+            { title: 'Saldos y movimientos del sistema anterior', types: types.filter((type) => type.is_document) },
+        ],
+        [types],
+    );
 
     const submit = (event: FormEvent) => {
         event.preventDefault();
@@ -91,7 +107,7 @@ export default function PlatformImports({ types, companies, batches, preview }: 
         <AppLayout title="Carga masiva">
             <PageHeader
                 title="Carga masiva (CSV)"
-                description="Empresas completas o maestras de una empresa, desde un archivo. Primero se revisa, después se procesa."
+                description="Empresas, maestras y los saldos y movimientos que una empresa trae de su sistema anterior, desde un archivo. Primero se revisa, después se procesa."
                 actions={
                     <a
                         href={route('platform.imports.templates')}
@@ -111,22 +127,31 @@ export default function PlatformImports({ types, companies, batches, preview }: 
                         <form onSubmit={submit} className="flex flex-col gap-4">
                             <div>
                                 <p className="mb-2 text-[0.8125rem] font-medium">1. Qué vas a cargar</p>
-                                <div className="grid gap-2 sm:grid-cols-2">
-                                    {types.map((type) => (
-                                        <button
-                                            key={type.value}
-                                            type="button"
-                                            onClick={() => form.setData('type', type.value)}
-                                            className={cn(
-                                                'rounded-control border px-3 py-2 text-left text-[0.84375rem] font-medium transition-colors',
-                                                form.data.type === type.value
-                                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                                                    : 'border-[var(--line)] bg-[var(--surface-2)] hover:border-[var(--line-2)]',
-                                            )}
-                                        >
-                                            {type.label}
-                                        </button>
-                                    ))}
+                                <div className="flex flex-col gap-3">
+                                    {groups
+                                        .filter((group) => group.types.length > 0)
+                                        .map((group) => (
+                                            <div key={group.title}>
+                                                <p className="mb-1.5 text-[0.75rem] font-medium uppercase tracking-wide text-[var(--muted)]">{group.title}</p>
+                                                <div className="grid gap-2 sm:grid-cols-2">
+                                                    {group.types.map((type) => (
+                                                        <button
+                                                            key={type.value}
+                                                            type="button"
+                                                            onClick={() => form.setData('type', type.value)}
+                                                            className={cn(
+                                                                'rounded-control border px-3 py-2 text-left text-[0.84375rem] font-medium transition-colors',
+                                                                form.data.type === type.value
+                                                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                                                                    : 'border-[var(--line)] bg-[var(--surface-2)] hover:border-[var(--line-2)]',
+                                                            )}
+                                                        >
+                                                            {type.label}
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        ))}
                                 </div>
                                 {form.errors.type && <p className="mt-2 text-[0.78125rem] font-medium text-[var(--danger)]">{form.errors.type}</p>}
                             </div>
@@ -191,7 +216,8 @@ export default function PlatformImports({ types, companies, batches, preview }: 
                             {current.columns.map((column) => (
                                 <li key={column.name} className="flex flex-wrap items-baseline gap-x-3 py-1.5">
                                     <code className="font-mono text-[0.78125rem] font-semibold">{column.name}</code>
-                                    {column.required && <Badge tone="warn">Obligatoria</Badge>}
+                                    {column.required && <Badge tone="warn">{column.per_document ? 'Una vez por documento' : 'Obligatoria'}</Badge>}
+                                    {column.either_with.length > 0 && <Badge tone="warn">{`Esta o ${column.either_with.join(' o ')}`}</Badge>}
                                     <span className="text-[var(--muted)]">{column.hint}</span>
                                 </li>
                             ))}
@@ -293,18 +319,32 @@ export default function PlatformImports({ types, companies, batches, preview }: 
 function PreviewCard({ preview, canRun }: { preview: Preview; canRun: boolean }) {
     const process = () => router.post(route('platform.imports.process', preview.batch_id), {}, { preserveScroll: true });
     const discard = () => router.delete(route('platform.imports.discard', preview.batch_id), { preserveScroll: true });
+    const byDocument = preview.documents !== null;
+    const incoming = preview.created + preview.updated;
+    const unit = byDocument ? (incoming === 1 ? 'documento' : 'documentos') : incoming === 1 ? 'fila' : 'filas';
 
     return (
         <Card className="mb-5 border-[var(--accent)]">
             <CardHeader
                 title={`Vista previa: ${preview.filename}`}
-                description={`${preview.company ? `Para ${preview.company} · ` : ''}Nada se ha guardado todavía.`}
+                description={`${preview.company ? `Para ${preview.company} · ` : ''}Nada se ha guardado todavía.${
+                    byDocument ? ' Cada documento entra completo o no entra.' : ''
+                }`}
             />
 
             <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <Stat label="Filas" value={preview.rows} />
-                <Stat label="Nuevos" value={preview.created} tone="accent" />
-                <Stat label="Actualizan" value={preview.updated} />
+                {byDocument ? (
+                    <>
+                        <Stat label="Documentos" value={preview.documents ?? 0} />
+                        <Stat label="Entran" value={preview.created} tone="accent" />
+                    </>
+                ) : (
+                    <>
+                        <Stat label="Nuevos" value={preview.created} tone="accent" />
+                        <Stat label="Actualizan" value={preview.updated} />
+                    </>
+                )}
                 <Stat label="Se omiten" value={preview.skipped} tone={preview.skipped > 0 ? 'danger' : undefined} />
             </div>
 
@@ -314,7 +354,7 @@ function PreviewCard({ preview, canRun }: { preview: Preview; canRun: boolean })
                         <THead>
                             <TR>
                                 <TH>Fila</TH>
-                                <TH>Registro</TH>
+                                <TH>{byDocument ? 'Documento' : 'Registro'}</TH>
                                 <TH>Qué pasa</TH>
                                 <TH>Motivo</TH>
                             </TR>
@@ -349,9 +389,9 @@ function PreviewCard({ preview, canRun }: { preview: Preview; canRun: boolean })
 
             {canRun && (
                 <div className="flex flex-wrap gap-2">
-                    {preview.created + preview.updated > 0 && (
+                    {incoming > 0 && (
                         <Button onClick={process}>
-                            Procesar {preview.created + preview.updated} {preview.created + preview.updated === 1 ? 'fila' : 'filas'}
+                            Procesar {incoming} {unit}
                         </Button>
                     )}
                     <Button variant="secondary" onClick={discard}>

@@ -71,6 +71,8 @@ interface PurchaseShowProps {
     order: {
         id: number;
         code: string;
+        /** El número que traía en el sistema anterior, si entró por la carga masiva. */
+        legacy_number: string | null;
         status: string;
         status_label: string;
         supplier: { id: number; name: string; contact_name: string | null; phone: string | null };
@@ -162,7 +164,7 @@ export default function PurchaseShow({ order, paymentTerms }: PurchaseShowProps)
         <AppLayout title={`Orden ${order.code}`}>
             <PageHeader
                 title={`Orden ${order.code}`}
-                description={`${order.supplier.name}${order.store ? ` · Sede ${order.store}` : ''}`}
+                description={`${order.supplier.name}${order.store ? ` · Sede ${order.store}` : ''}${order.legacy_number ? ` · Número anterior ${order.legacy_number}` : ''}`}
                 breadcrumb={
                     <Link href={route('purchases.index')} className="hover:text-[var(--accent)]">
                         Compras

@@ -36,8 +36,12 @@ class StoreCreditMovement extends Model
     /** Lo que se le devolvio por la pasarela en vez de dejarlo como saldo. */
     public const TYPE_GATEWAY_REFUND = 'gateway_refund';
 
+    /** El saldo a favor que el cliente traia del sistema anterior (carga masiva). Uno por cliente. */
+    public const TYPE_OPENING = 'opening';
+
     /** @var array<string, string> */
     public const TYPE_LABELS = [
+        self::TYPE_OPENING => 'Saldo inicial',
         self::TYPE_ONLINE_OVERPAID => 'Diferencia de un pedido pagado en línea',
         self::TYPE_GATEWAY_CREDIT => 'Pago en línea abonado',
         self::TYPE_GATEWAY_REFUND => 'Reembolsado por la pasarela',

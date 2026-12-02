@@ -535,8 +535,14 @@ class SaleService
      * - `reference`: el documento de los movimientos del kardex (por defecto, esta venta).
      * - `note`: la nota de la venta en negativo.
      *
+     * Y la carga masiva de devoluciones del sistema anterior (`SaleReturnHistoryImport`):
+     * - `sold_at`, `prefix` y `legacy_number`: la fecha en que paso, el prefijo del consecutivo y
+     *   el numero que traia.
+     * - `payment_method_id`: el medio configurado con que salio, cuando no basta el `kind`.
+     * - `relieve_credit` (true): false cuando el saldo de la venta ya llego neto de devoluciones.
+     *
      * @param  list<array{sale_item_id: int, quantity: float, restock?: bool|null, disposition?: string|null}>  $lines
-     * @param  array{move_stock?: bool, payments?: list<array{method: string, amount: int}>, reference?: Model|null, note?: string|null}  $options
+     * @param  array{move_stock?: bool, payments?: list<array{method: string, amount: int}>, reference?: Model|null, note?: string|null, sold_at?: \DateTimeInterface|null, prefix?: string|null, legacy_number?: string|null, payment_method_id?: int|null, relieve_credit?: bool}  $options
      */
     public function refund(
         Sale $original,
@@ -641,7 +647,7 @@ class SaleService
         usort($selected, fn (array $a, array $b) => $a['item']->id <=> $b['item']->id);
 
         return DB::transaction(function () use ($original, $selected, $user, $store, $session, $method, $reason, $byId, $options) {
-            $prefix = $session?->register?->code ?? 'MOS';
+            $prefix = $options['prefix'] ?? $session?->register?->code ?? 'MOS';
             $number = $this->numbers->nextSaleNumber($store->company_id, $prefix);
 
             $total = 0;
@@ -658,10 +664,10 @@ class SaleService
             }
 
             // Lo que quedo a credito se perdona primero; solo el resto sale en plata.
-            $creditRelief = min($total, (int) $original->due_total);
+            $creditRelief = ($options['relieve_credit'] ?? true) ? min($total, (int) $original->due_total) : 0;
             $cashBack = $total - $creditRelief;
 
-            $payments = $options['payments'] ?? [['method' => $method, 'amount' => $cashBack]];
+            $payments = $options['payments'] ?? [['method' => $method, 'amount' => $cashBack, 'payment_method_id' => $options['payment_method_id'] ?? null]];
             $payments = array_values(array_filter($payments, fn (array $payment) => (int) $payment['amount'] > 0));
 
             if (array_sum(array_map(fn (array $payment) => (int) $payment['amount'], $payments)) !== $cashBack) {
@@ -677,6 +683,7 @@ class SaleService
                 // La devolucion se le resta a quien vendio, no a quien la tramita.
                 'seller_employee_id' => $original->seller_employee_id,
                 'number' => $number,
+                'legacy_number' => $options['legacy_number'] ?? null,
                 'channel' => $original->channel,
                 'status' => Sale::STATUS_REFUNDED,
                 'subtotal' => -$base,
@@ -686,7 +693,7 @@ class SaleService
                 'paid_total' => -$cashBack,
                 'due_total' => 0,
                 'note' => $options['note'] ?? "Devolucion de la venta {$original->number}: {$reason}",
-                'sold_at' => now(),
+                'sold_at' => $options['sold_at'] ?? now(),
             ]);
 
             $refundIds = [];

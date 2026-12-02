@@ -338,6 +338,12 @@ demás: `php artisan db:seed --class=FashionCompanySeeder`.
   buscador de tiendas filtra por tipo de comercio (`/?tipo=textiles-y-confeccion#tiendas` llega ya
   filtrado) y «Tiendas presentes» muestra las empresas por clasificación. Las empresas que ya
   existían quedaron en alimentos, que es lo que vendían.
+- La **carga masiva** (*Plataforma > Carga masiva*) trae una empresa de su sistema anterior en este
+  orden: empresas, maestras (sedes, categorías, artículos, clientes, proveedores…) y después saldos y
+  movimientos: inventario inicial, saldos de clientes (cartera y saldo a favor), ventas, devoluciones
+  de venta y órdenes de compra abiertas. Cada documento entra completo o no entra, el histórico no
+  mueve inventario y nada se duplica si el archivo se sube otra vez: cada documento guarda el número
+  que traía y se puede buscar por él en Ventas y Compras.
 - La membresía (planes, ciclos, prueba, gracia, suspensión, cobros) vive en
   `App\Services\Membership\*`. Una empresa suspendida solo llega a Ajustes > Membresía para pagar.
 - **Qué incluye un plan** se arma en *Plataforma > Planes* con el mismo árbol de permisos de Roles:

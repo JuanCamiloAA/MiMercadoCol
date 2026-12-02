@@ -2,7 +2,10 @@
 
 namespace App\Services;
 
+use App\Imports\DocumentImport;
 use App\Imports\MasterImport;
+use App\Support\TenantContext;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -30,9 +33,25 @@ class MasterImportService
      * unico, lo que sea) se deshace solo esa y se reporta, sin tumbar las demas. Con `$dryRun`
      * todo se deshace al final: es la vista previa, que cuenta exactamente lo que pasaria.
      *
-     * @return array{created: int, updated: int, skipped: int, errors: list<string>, rows: int, failures: list<array{line: int, reason: string}>, sample: list<array{line: int, action: string, label: string, reason: ?string}>}
+     * Un `DocumentImport` cuenta documentos, no filas: `created` y `skipped` son documentos y
+     * `documents` cuantos hubo; `rows_success` y `rows_failed` siempre son filas del archivo.
+     *
+     * Todo corre con la empresa destino como activa (`TenantContext::within`): la carga masiva de
+     * plataforma importa para una empresa distinta de la elegida arriba.
+     *
+     * @return array{created: int, updated: int, skipped: int, errors: list<string>, rows: int, documents: ?int, rows_success: int, rows_failed: int, failures: list<array{line: int, reason: string}>, sample: list<array{line: int, action: string, label: string, reason: ?string}>}
      */
     public function run(MasterImport $import, string $path, int $companyId, bool $dryRun = false): array
+    {
+        $work = fn () => $this->read($import, $path, $companyId, $dryRun);
+
+        return $companyId > 0 ? TenantContext::within($companyId, $work) : $work();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected function read(MasterImport $import, string $path, int $companyId, bool $dryRun): array
     {
         $this->failures = [];
         $rows = 0;
@@ -54,6 +73,10 @@ class MasterImportService
 
             $header = $this->normalizeHeader($header, $import);
             $this->assertHeaderIsUsable($import, $header);
+
+            if ($import instanceof DocumentImport) {
+                return $this->readDocuments($import, $handle, $delimiter, $header, $companyId, $dryRun);
+            }
 
             $created = 0;
             $updated = 0;
@@ -103,12 +126,161 @@ class MasterImportService
                 'skipped' => $skipped,
                 'errors' => $errors,
                 'rows' => $rows,
+                'documents' => null,
+                'rows_success' => $created + $updated,
+                'rows_failed' => $skipped,
                 'failures' => $this->failures,
                 'sample' => $sample,
             ];
         } finally {
             fclose($handle);
         }
+    }
+
+    /**
+     * Lee el archivo entero, junta las filas por documento y guarda cada documento en su propio
+     * punto de guardado. Un documento entra completo o no entra: si una de sus filas falla, sus
+     * demas filas tambien van al reporte de errores, porque hay que corregirlo y subirlo entero.
+     *
+     * @param  resource  $handle
+     * @param  list<string>  $header
+     * @return array<string, mixed>
+     */
+    protected function readDocuments(DocumentImport $import, $handle, string $delimiter, array $header, int $companyId, bool $dryRun): array
+    {
+        /** @var array<string, array<int, array<string, string|null>>> $groups */
+        $groups = [];
+        $rows = 0;
+        $line = 1;
+
+        while (($row = fgetcsv($handle, 0, $delimiter)) !== false) {
+            $line++;
+
+            if ($this->isBlank($row)) {
+                continue;
+            }
+
+            $rows++;
+            $data = $this->combine($header, $row);
+            $key = trim($import->documentKey($data, $companyId));
+
+            $groups[$key === '' ? "\0fila{$line}" : $key][$line] = $data;
+        }
+
+        $created = 0;
+        $skipped = 0;
+        $rowsSuccess = 0;
+        $rowsFailed = 0;
+        $errors = [];
+        $sample = [];
+
+        DB::beginTransaction();
+
+        try {
+            foreach ($groups as $lines) {
+                [$action, $reason] = $this->importDocument($import, $lines, $companyId);
+                $first = array_key_first($lines);
+
+                if ($action === 'create') {
+                    $created++;
+                    $rowsSuccess += count($lines);
+                } else {
+                    $skipped++;
+                    $rowsFailed += count($lines);
+                    $this->addDocumentError($errors, array_keys($lines), (string) $reason);
+                }
+
+                if (count($sample) < 20) {
+                    $sample[] = ['line' => $first, 'action' => $action, 'label' => $import->documentLabel($lines), 'reason' => $reason];
+                }
+            }
+
+            $dryRun ? DB::rollBack() : DB::commit();
+        } catch (\Throwable $exception) {
+            DB::rollBack();
+
+            throw $exception;
+        }
+
+        return [
+            'created' => $created,
+            'updated' => 0,
+            'skipped' => $skipped,
+            'errors' => $errors,
+            'rows' => $rows,
+            'documents' => count($groups),
+            'rows_success' => $rowsSuccess,
+            'rows_failed' => $rowsFailed,
+            'failures' => $this->failures,
+            'sample' => $sample,
+        ];
+    }
+
+    /**
+     * @param  array<int, array<string, string|null>>  $lines
+     * @return array{0: string, 1: ?string}
+     */
+    protected function importDocument(DocumentImport $import, array $lines, int $companyId): array
+    {
+        // Lo del renglon, en cada fila; lo del documento (fecha, proveedor), en alguna.
+        $perDocument = $import->headerColumns();
+
+        foreach ($lines as $line => $data) {
+            $missing = array_values(array_diff($this->missingRequired($import, $data), $perDocument));
+
+            if ($missing !== []) {
+                return ['skip', (count($lines) > 1 ? "la fila {$line} no trae " : 'falta ').implode(' y ', $missing)];
+            }
+        }
+
+        foreach (array_intersect($import->required(), $perDocument) as $column) {
+            $present = array_filter($lines, fn (array $data) => trim((string) ($data[$column] ?? '')) !== '');
+
+            if ($present === []) {
+                return ['skip', "falta {$column}"];
+            }
+        }
+
+        try {
+            $reason = DB::transaction(fn () => $import->storeDocument($lines, $companyId));
+
+            return $reason === null ? ['create', null] : ['skip', $reason];
+        } catch (ValidationException $exception) {
+            return ['skip', (string) collect($exception->errors())->flatten()->first()];
+        } catch (UniqueConstraintViolationException) {
+            return ['skip', 'ya hay un registro con esos datos'];
+        } catch (QueryException $exception) {
+            report($exception);
+
+            return ['skip', 'no se pudo guardar: '.mb_substr($exception->getMessage(), 0, 120)];
+        } catch (\RuntimeException $exception) {
+            // Los motivos que escribe la importacion para la persona.
+            return ['skip', $exception->getMessage()];
+        } catch (\Throwable $exception) {
+            report($exception);
+
+            return ['skip', 'no se pudo guardar: '.mb_substr($exception->getMessage(), 0, 120)];
+        }
+    }
+
+    /**
+     * Todas las filas del documento van al reporte; al mensaje en pantalla, uno por documento.
+     *
+     * @param  list<string>  $errors
+     * @param  list<int>  $lines
+     */
+    protected function addDocumentError(array &$errors, array $lines, string $reason): void
+    {
+        foreach ($lines as $line) {
+            $this->failures[] = ['line' => $line, 'reason' => $reason];
+        }
+
+        if (count($errors) >= self::MAX_ERRORS) {
+            return;
+        }
+
+        $where = count($lines) === 1 ? "Fila {$lines[0]}" : 'Filas '.min($lines).' a '.max($lines);
+        $errors[] = "{$where}: {$reason}.";
     }
 
     /**
@@ -218,6 +390,14 @@ class MasterImportService
                 'file' => ['Al archivo le faltan columnas obligatorias: '.implode(', ', $missing).'.'],
             ]);
         }
+
+        foreach ($import->eitherOf() as $group) {
+            if (array_intersect($group, $header) === []) {
+                throw ValidationException::withMessages([
+                    'file' => ['Al archivo le falta la columna '.implode(' o ', $group).'.'],
+                ]);
+            }
+        }
     }
 
     /**
@@ -252,10 +432,17 @@ class MasterImportService
      */
     protected function missingRequired(MasterImport $import, array $data): array
     {
-        return array_values(array_filter(
-            $import->required(),
-            fn (string $column) => trim((string) ($data[$column] ?? '')) === ''
-        ));
+        $empty = fn (string $column) => trim((string) ($data[$column] ?? '')) === '';
+        $missing = array_values(array_filter($import->required(), $empty));
+
+        // De un grupo basta una: falta solo si vienen todas vacias.
+        foreach ($import->eitherOf() as $group) {
+            if (array_filter($group, fn (string $column) => ! $empty($column)) === []) {
+                $missing[] = implode(' o ', $group);
+            }
+        }
+
+        return $missing;
     }
 
     /**

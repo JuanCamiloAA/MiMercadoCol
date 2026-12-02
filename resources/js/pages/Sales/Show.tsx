@@ -52,6 +52,8 @@ interface OpenReturn {
 interface SaleDetail {
     id: number;
     number: string;
+    /** El número que traía en el sistema anterior, si entró por la carga masiva. */
+    legacy_number: string | null;
     status: string;
     status_label: string;
     channel_label: string;
@@ -132,7 +134,7 @@ export default function SalesShow({ sale, refunds, openReturns, canRegisterRetur
                     </Link>
                 }
                 title={sale.number}
-                description={`${sale.channel_label} · ${dateTime(sale.sold_at)}`}
+                description={`${sale.channel_label} · ${dateTime(sale.sold_at)}${sale.legacy_number ? ` · Número anterior ${sale.legacy_number}` : ''}`}
                 actions={
                     <>
                         <Badge tone={STATUS_TONES[sale.status] ?? 'neutral'}>{sale.status_label}</Badge>

@@ -38,6 +38,7 @@ interface Props {
         code: string | null;
         slug: string;
         brand: string | null;
+        general_description: string | null;
         description: string | null;
         tax_rate: number;
         category: string | null;
@@ -167,6 +168,8 @@ export default function FamilyShow({ family, variants, stores, canViewCost }: Pr
                     <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 text-[0.8125rem]">
                         <dt className="text-[var(--muted)]">Código</dt>
                         <dd>{family.code ?? '—'}</dd>
+                        <dt className="text-[var(--muted)]">Descripción general</dt>
+                        <dd>{family.general_description ?? '—'}</dd>
                         <dt className="text-[var(--muted)]">Categoría</dt>
                         <dd>{family.category ?? '—'}</dd>
                         <dt className="text-[var(--muted)]">Marca</dt>

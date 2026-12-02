@@ -91,6 +91,41 @@ final class TenantContext
     }
 
     /**
+     * Corre `$callback` con esa empresa como activa y despues deja la que habia.
+     *
+     * Para la carga masiva de plataforma: importa para la empresa del formulario, no para la de la
+     * barra superior, y los servicios que mueven inventario o plata consultan con `CompanyScope`.
+     * Sin esto, un super usuario con otra empresa elegida no encontraria las existencias de la
+     * destino y crearia filas repetidas. Un usuario de empresa ya trabaja siempre sobre la suya.
+     *
+     * @template T
+     *
+     * @param  \Closure(): T  $callback
+     * @return T
+     */
+    public static function within(int $companyId, \Closure $callback): mixed
+    {
+        $user = Auth::guard('web')->user();
+
+        if (! $user?->isSuperAdmin()) {
+            return $callback();
+        }
+
+        $had = session()->has(self::SESSION_KEY);
+        $previous = session(self::SESSION_KEY);
+
+        session([self::SESSION_KEY => $companyId]);
+        self::forgetCompany();
+
+        try {
+            return $callback();
+        } finally {
+            $had ? session([self::SESSION_KEY => $previous]) : session()->forget(self::SESSION_KEY);
+            self::forgetCompany();
+        }
+    }
+
+    /**
      * Olvida la empresa guardada en la peticion (despues de editarla).
      */
     public static function forgetCompany(): void

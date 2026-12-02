@@ -12,6 +12,7 @@ import AppLayout from '@/layouts/AppLayout';
 import { cn } from '@/lib/cn';
 import { money } from '@/lib/format';
 import { csrfHeaders, errorMessage } from '@/lib/http';
+import { GENERAL_DESCRIPTION_MAX } from '@/lib/products';
 import type { AttributeRow, AttributeValue, SelectOption } from '@/types/variants';
 
 type Mode = 'create' | 'edit' | 'convert' | 'group';
@@ -51,6 +52,7 @@ interface Props {
         brand: string | null;
         supplier_id: number | null;
         tax_rate: number;
+        general_description: string | null;
         description: string | null;
         attribute_1_id: number | null;
         attribute_2_id: number | null;
@@ -196,6 +198,7 @@ export default function FamilyForm(props: Props) {
         brand: family.brand ?? '',
         supplier_id: family.supplier_id ? String(family.supplier_id) : '',
         tax_rate: String(family.tax_rate ?? 19),
+        general_description: family.general_description ?? '',
         description: family.description ?? '',
         is_active: family.is_active,
         is_online_visible: family.is_online_visible,
@@ -524,7 +527,10 @@ export default function FamilyForm(props: Props) {
             <form onSubmit={submit} className="flex flex-col gap-4">
                 <div className="grid gap-4 lg:grid-cols-2">
                     <Card>
-                        <CardHeader title="Lo común" description="Se copia a cada subartículo: categoría, marca, proveedor e IVA son los mismos para todos." />
+                        <CardHeader
+                            title="Lo común"
+                            description="Se copia a cada subartículo: descripción general, categoría, marca, proveedor e IVA son los mismos para todos."
+                        />
                         <div className="grid gap-4 sm:grid-cols-2">
                             <Input
                                 label="Nombre"
@@ -533,6 +539,16 @@ export default function FamilyForm(props: Props) {
                                 onChange={(event) => setCommon({ ...common, name: event.target.value })}
                                 error={errors.name}
                                 placeholder="Aceite de girasol"
+                                containerClassName="sm:col-span-2"
+                            />
+                            <Textarea
+                                label="Descripción general"
+                                rows={2}
+                                maxLength={GENERAL_DESCRIPTION_MAX}
+                                value={common.general_description}
+                                onChange={(event) => setCommon({ ...common, general_description: event.target.value })}
+                                error={errors.general_description}
+                                hint={`Resumen del artículo, aparte del nombre. ${common.general_description.length}/${GENERAL_DESCRIPTION_MAX}`}
                                 containerClassName="sm:col-span-2"
                             />
                             <Input
@@ -567,7 +583,7 @@ export default function FamilyForm(props: Props) {
                                 onChange={(event) => setCommon({ ...common, description: event.target.value })}
                                 error={errors.description}
                                 hint="La de todos, salvo que un subartículo tenga la suya."
-                                className="sm:col-span-2"
+                                containerClassName="sm:col-span-2"
                             />
                         </div>
                     </Card>

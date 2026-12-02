@@ -23,7 +23,7 @@ use Illuminate\Validation\ValidationException;
 class ProductFamilyService
 {
     /** Lo que vive en la familia y se copia a cada subarticulo. */
-    public const COMMON = ['category_id', 'brand', 'supplier_id', 'tax_rate'];
+    public const COMMON = ['category_id', 'brand', 'supplier_id', 'tax_rate', 'general_description'];
 
     /** Lo propio de cada subarticulo que llega de la matriz. */
     protected const VARIANT_FIELDS = [
@@ -270,6 +270,7 @@ class ProductFamilyService
                     'slug' => ProductFamily::uniqueSlug($companyId, trim($spec['family'])),
                     'category_id' => $product->category_id,
                     'brand' => $product->brand,
+                    'general_description' => $product->general_description,
                     'supplier_id' => $product->supplier_id,
                     'tax_rate' => $product->tax_rate,
                     'attribute_1_id' => $attribute1->id,
@@ -339,6 +340,10 @@ class ProductFamilyService
 
         if (filled($product->brand) && filled($family->brand) && mb_strtolower((string) $product->brand) !== mb_strtolower((string) $family->brand)) {
             throw ValidationException::withMessages(['variants' => "la marca no coincide con la de «{$name}» ({$family->brand})"]);
+        }
+
+        if (filled($product->general_description) && filled($family->general_description) && trim((string) $product->general_description) !== trim((string) $family->general_description)) {
+            throw ValidationException::withMessages(['variants' => "la descripción general no coincide con la de «{$name}»"]);
         }
 
         if ((float) $product->tax_rate !== (float) $family->tax_rate) {
@@ -473,6 +478,7 @@ class ProductFamilyService
         $common = [
             'name' => trim((string) $data['name']),
             'code' => isset($data['code']) && trim((string) $data['code']) !== '' ? trim((string) $data['code']) : null,
+            'general_description' => isset($data['general_description']) && trim((string) $data['general_description']) !== '' ? trim((string) $data['general_description']) : null,
             'description' => $data['description'] ?? null,
             'category_id' => (int) $data['category_id'],
             'brand' => isset($data['brand']) && trim((string) $data['brand']) !== '' ? trim((string) $data['brand']) : null,

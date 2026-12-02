@@ -49,6 +49,8 @@ class ProductImport extends MasterImport
             'valor_1' => 'Con articulo_principal: el valor (900 ml, 8, Fresa…)',
             'atributo_2' => 'Opcional: segunda caracteristica (Color…)',
             'valor_2' => 'Opcional: su valor (Azul…)',
+            // Al final: las plantillas que ya circulan no corren de lugar ninguna columna.
+            'descripcion_general' => 'Opcional: resumen del artículo, hasta '.Product::GENERAL_DESCRIPTION_MAX.' caracteres',
         ];
     }
 
@@ -65,7 +67,7 @@ class ProductImport extends MasterImport
 
     public function example(): array
     {
-        return ['ACE-900', 'Aceite de girasol 900 ml', 'Despensa', 'unit', '9800', '13900', '19', '12', '7702001000123', 'Premier', 'Aceite de girasol', 'Volumen', '900 ml', '', ''];
+        return ['ACE-900', 'Aceite de girasol 900 ml', 'Despensa', 'unit', '9800', '13900', '19', '12', '7702001000123', 'Premier', 'Aceite de girasol', 'Volumen', '900 ml', '', '', 'Aceite vegetal de girasol para cocinar y freír'];
     }
 
     public function notes(): array
@@ -75,7 +77,8 @@ class ProductImport extends MasterImport
             'El IVA solo admite '.implode(', ', array_map('strval', Product::TAX_RATES)).'.',
             'Los precios van en pesos enteros: el sistema no maneja centavos.',
             'Sin articulo_principal la fila es un articulo individual, como siempre.',
-            'Las filas con el mismo articulo_principal forman o completan un articulo con subarticulos. Categoria, marca e IVA salen de la primera fila; una fila que los contradiga no entra y se dice por que.',
+            'Las filas con el mismo articulo_principal forman o completan un artículo con subartículos. Categoría, marca, IVA y descripción general salen de la primera fila; una fila que los contradiga no entra y se dice por qué.',
+            'Un archivo sin la columna descripcion_general no toca la que el artículo ya tenga.',
             'Las caracteristicas y los valores que no existan se crean. En una medida el valor lleva cantidad y unidad: 900 ml, 1,5 L, 500 g, x 6 und.',
         ];
     }
@@ -136,10 +139,21 @@ class ProductImport extends MasterImport
             'is_active' => true,
         ];
 
+        // Solo si el archivo trae la columna: uno de antes no le borra la descripcion a nadie.
+        if (array_key_exists('descripcion_general', $row)) {
+            $general = $this->text($row, 'descripcion_general') ?? $family?->general_description;
+
+            if ($general !== null && mb_strlen($general) > Product::GENERAL_DESCRIPTION_MAX) {
+                throw new \RuntimeException('la descripción general admite hasta '.Product::GENERAL_DESCRIPTION_MAX.' caracteres');
+            }
+
+            $payload['general_description'] = $general;
+        }
+
         // Un archivo sin las columnas nuevas no saca a nadie de su articulo principal: se
         // actualiza lo propio del subarticulo y lo comun lo sigue poniendo la familia.
         if (! $familyName && ($current = $this->existing($row, $companyId)) instanceof Product && $current->product_family_id) {
-            unset($payload['name'], $payload['category_id'], $payload['brand'], $payload['tax_rate']);
+            unset($payload['name'], $payload['category_id'], $payload['brand'], $payload['tax_rate'], $payload['general_description']);
         }
 
         return $payload;
