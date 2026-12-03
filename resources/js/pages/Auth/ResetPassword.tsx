@@ -1,8 +1,7 @@
 import { useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 import { Button } from '@/components/ui/Button';
-import { Input } from '@/components/ui/Field';
-import AuthLayout from '@/layouts/AuthLayout';
+import AuthLayout, { AuthInput } from '@/layouts/AuthLayout';
 
 interface ResetPasswordProps {
     email: string;
@@ -25,30 +24,27 @@ export default function ResetPassword({ email, token }: ResetPasswordProps) {
     return (
         <AuthLayout title="Nueva contraseña" heading="Definir una contraseña nueva" subheading="Debe tener al menos 8 caracteres">
             <form onSubmit={submit} className="flex flex-col gap-4">
-                <Input
+                <AuthInput
                     label="Correo electrónico"
                     type="email"
-                    required
                     value={data.email}
                     onChange={(event) => setData('email', event.target.value)}
                     error={errors.email}
                 />
 
-                <Input
+                <AuthInput
                     label="Contraseña nueva"
                     type="password"
                     autoFocus
-                    required
                     autoComplete="new-password"
                     value={data.password}
                     onChange={(event) => setData('password', event.target.value)}
                     error={errors.password}
                 />
 
-                <Input
+                <AuthInput
                     label="Repite la contraseña"
                     type="password"
-                    required
                     autoComplete="new-password"
                     value={data.password_confirmation}
                     onChange={(event) => setData('password_confirmation', event.target.value)}

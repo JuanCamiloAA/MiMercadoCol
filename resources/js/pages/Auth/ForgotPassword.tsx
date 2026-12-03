@@ -1,8 +1,7 @@
 import { Link, useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 import { Button } from '@/components/ui/Button';
-import { Input } from '@/components/ui/Field';
-import AuthLayout from '@/layouts/AuthLayout';
+import AuthLayout, { AuthInput, AuthStatus } from '@/layouts/AuthLayout';
 
 interface ForgotPasswordProps {
     status: string | null;
@@ -27,22 +26,18 @@ export default function ForgotPassword({ status }: ForgotPasswordProps) {
                 </Link>
             }
         >
-            {status && (
-                <div className="mb-4 rounded-control border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-3 py-2 text-[0.8125rem] text-[var(--accent)]">
-                    {status}
-                </div>
-            )}
+            {status && <AuthStatus>{status}</AuthStatus>}
 
             <form onSubmit={submit} className="flex flex-col gap-4">
-                <Input
+                <AuthInput
                     label="Correo electrónico"
                     type="email"
+                    autoComplete="email"
                     autoFocus
-                    required
                     value={data.email}
                     onChange={(event) => setData('email', event.target.value)}
                     error={errors.email}
-                    placeholder="nombre@lacanasta.co"
+                    placeholder="nombre@empresa.com"
                 />
 
                 <Button type="submit" size="lg" block loading={processing}>

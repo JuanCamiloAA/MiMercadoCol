@@ -1,8 +1,7 @@
 import { Link, useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 import { Button } from '@/components/ui/Button';
-import { Input } from '@/components/ui/Field';
-import AuthLayout from '@/layouts/AuthLayout';
+import AuthLayout, { AuthInput } from '@/layouts/AuthLayout';
 
 interface ChangePasswordProps {
     forced: boolean;
@@ -44,21 +43,19 @@ export default function ChangePassword({ forced }: ChangePasswordProps) {
             }
         >
             <form onSubmit={submit} className="flex flex-col gap-4">
-                <Input
+                <AuthInput
                     label="Contraseña actual"
                     type="password"
                     autoFocus
-                    required
                     autoComplete="current-password"
                     value={data.current_password}
                     onChange={(event) => setData('current_password', event.target.value)}
                     error={errors.current_password}
                 />
 
-                <Input
+                <AuthInput
                     label="Contraseña nueva"
                     type="password"
-                    required
                     autoComplete="new-password"
                     value={data.password}
                     onChange={(event) => setData('password', event.target.value)}
@@ -66,10 +63,9 @@ export default function ChangePassword({ forced }: ChangePasswordProps) {
                     hint="Mínimo 8 caracteres"
                 />
 
-                <Input
+                <AuthInput
                     label="Repite la contraseña nueva"
                     type="password"
-                    required
                     autoComplete="new-password"
                     value={data.password_confirmation}
                     onChange={(event) => setData('password_confirmation', event.target.value)}

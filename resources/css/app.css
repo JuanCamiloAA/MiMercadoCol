@@ -98,6 +98,61 @@ html[data-surface='pos'] {
     --brand-mark-ink: var(--brand-accent);
 }
 
+/*
+ * Panel de marca de las pantallas de ingreso (`AuthLayout`). El fondo es el color de la marca tal
+ * como se eligió (`--auth-brand`, en línea; el servidor ya lo validó como hex) hundido en el fondo
+ * oscuro del sistema, igual en los dos temas: con 36 % o menos de color, el blanco queda por encima
+ * de 4,5:1 sea cual sea la marca. Los tokens del subárbol se reescriben como en el menú de marca,
+ * para que el interruptor de tema, el isotipo y los enlaces se lean encima sin tocar componentes.
+ */
+[data-auth-panel] {
+    --auth-ground: color-mix(in srgb, var(--auth-brand, var(--brand-accent)) 36%, #0c1012);
+    --surface: var(--auth-ground);
+    --surface-2: color-mix(in srgb, #ffffff 12%, var(--auth-ground));
+    --surface-3: color-mix(in srgb, #ffffff 20%, var(--auth-ground));
+    --line: color-mix(in srgb, #ffffff 18%, var(--auth-ground));
+    --line-2: color-mix(in srgb, #ffffff 28%, var(--auth-ground));
+    --text: #ffffff;
+    --muted: color-mix(in srgb, #ffffff 82%, var(--auth-ground));
+    --accent: #ffffff;
+    --accent-ink: var(--auth-ground);
+    --accent-soft: color-mix(in srgb, #ffffff 16%, var(--auth-ground));
+    --brand-mark-ink: var(--auth-ground);
+    background-color: var(--auth-ground);
+    color: var(--text);
+}
+
+/*
+ * El toldo de la tienda en lo alto del panel: franjas del color de la marca y blancas, con el borde
+ * de abajo en ondas. La máscara recorta las ondas (un círculo por franja). Va centrado, con una
+ * franja de color en el medio, para que los dos bordes corten igual a cualquier ancho, y en rem
+ * para seguir la escala de la pantalla. La sombra va en el envoltorio: la máscara se la comería.
+ */
+.auth-awning {
+    --awning-stripe: 1.5rem;
+    --awning-drop: 1.5;
+    height: calc(var(--awning-stripe) * var(--awning-drop));
+    background: linear-gradient(90deg, var(--auth-brand, var(--brand-accent)) 50%, #ffffff 0) calc(50% + var(--awning-stripe) / 2) 0 /
+        calc(var(--awning-stripe) * 2) 100% repeat-x;
+    -webkit-mask:
+        radial-gradient(closest-side, #000 calc(100% - 0.5px), #0000) center bottom / var(--awning-stripe) var(--awning-stripe) repeat-x,
+        linear-gradient(#000 0 0) left top / 100% calc(100% - var(--awning-stripe) / 2) no-repeat;
+    mask:
+        radial-gradient(closest-side, #000 calc(100% - 0.5px), #0000) center bottom / var(--awning-stripe) var(--awning-stripe) repeat-x,
+        linear-gradient(#000 0 0) left top / 100% calc(100% - var(--awning-stripe) / 2) no-repeat;
+}
+
+.auth-awning-shadow {
+    filter: drop-shadow(0 6px 8px rgb(0 0 0 / 0.28));
+}
+
+@media (min-width: 64rem) {
+    .auth-awning {
+        --awning-stripe: 2rem;
+        --awning-drop: 1.75;
+    }
+}
+
 @theme inline {
     --color-bg: var(--bg);
     --color-surface: var(--surface);
