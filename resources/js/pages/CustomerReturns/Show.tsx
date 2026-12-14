@@ -10,6 +10,7 @@ import { Table, TBody, TD, TH, THead, TR } from '@/components/ui/Table';
 import AppLayout from '@/layouts/AppLayout';
 import { cn } from '@/lib/cn';
 import { CUSTOMER_RETURN_TONES, DISPOSITION_TONES } from '@/lib/customer-returns';
+import { DOCUMENT_STATUS_TONE } from '@/lib/einvoicing';
 import { dateTime, money, number } from '@/lib/format';
 import { usePermission } from '@/lib/permissions';
 import type { CustomerReturnDetail, Disposition, Option } from '@/types/customer-returns';
@@ -249,6 +250,24 @@ export default function CustomerReturnShow({ customerReturn: ret, can: allowed, 
                         )}
                         {ret.customer && ret.customer.store_credit > 0 && <span>Saldo a favor disponible del cliente: {money(ret.customer.store_credit)}</span>}
                     </div>
+                    {ret.fiscal_note && (
+                        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[var(--line)] pt-3 text-[0.8125rem]">
+                            <span className="font-medium">{ret.fiscal_note.type_label}</span>
+                            {ret.fiscal_note.full_number && <span className="font-mono">{ret.fiscal_note.full_number}</span>}
+                            <Badge tone={DOCUMENT_STATUS_TONE[ret.fiscal_note.status] ?? 'neutral'}>{ret.fiscal_note.status_label}</Badge>
+                            {ret.fiscal_note.cufe && (
+                                <span className="w-full break-all font-mono text-[0.6875rem] text-[var(--muted)]">CUDE {ret.fiscal_note.cufe}</span>
+                            )}
+                            {ret.fiscal_note.last_error && ret.fiscal_note.status !== 'accepted' && (
+                                <span className="w-full text-[0.75rem] text-[var(--danger)]">{ret.fiscal_note.last_error}</span>
+                            )}
+                            {can('einvoicing.documents.view') && (
+                                <Link href={route('einvoicing.documents.show', ret.fiscal_note.id)} className="text-[0.75rem] font-medium text-[var(--accent)] hover:underline">
+                                    Ver en la bandeja
+                                </Link>
+                            )}
+                        </div>
+                    )}
                 </Card>
             </div>
 

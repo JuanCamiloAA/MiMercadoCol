@@ -67,7 +67,24 @@ class CompanyMembershipEvent extends Model
 
     public const SPECIAL_PRICE_EXPIRING = 'special_price_expiring';
 
+    public const INVOICED = 'invoiced';
+
+    /** Un pago que abono una factura sin saldarla: todavia no renueva. */
+    public const PAYMENT_RECEIVED = 'payment_received';
+
+    public const CREDIT_NOTE = 'credit_note';
+
+    public const REFUNDED = 'refunded';
+
+    /** La empresa desistio del plan. */
+    public const WITHDRAWN = 'withdrawn';
+
     public const LABELS = [
+        self::INVOICED => 'Factura generada',
+        self::PAYMENT_RECEIVED => 'Abono recibido',
+        self::CREDIT_NOTE => 'Nota crédito',
+        self::REFUNDED => 'Devolución registrada',
+        self::WITHDRAWN => 'Retiro del plan',
         self::PROVISIONED => 'Empresa creada',
         self::PLAN_CHANGED => 'Cambio de plan',
         self::CYCLE_CHANGED => 'Cambio de ciclo',

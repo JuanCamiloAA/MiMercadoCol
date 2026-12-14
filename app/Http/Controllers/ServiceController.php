@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Fiscal\VatTreatment;
 use App\Http\Requests\Services\StoreServiceRequest;
 use App\Http\Requests\Services\UpdateServiceRequest;
 use App\Models\Category;
@@ -95,7 +96,8 @@ class ServiceController extends Controller
                     $service->category?->name,
                     $service->price,
                     $service->online_price,
-                    (float) $service->tax_rate,
+                    // Al 0 % se escribe exento o excluido: un 0 a secas perderia cual de los dos era.
+                    VatTreatment::forExport($service->tax_rate, $service->vat_treatment),
                     $service->isItemized() ? 'detallado' : 'cerrado',
                     $service->open_price ? 'si' : 'no',
                     $canViewCost ? $service->cost : '',
@@ -149,7 +151,7 @@ class ServiceController extends Controller
             'service' => null,
             'categories' => $this->categoryOptions($companyId),
             'pricingModes' => $this->options(Service::PRICING_LABELS),
-            'taxRates' => array_map(fn ($rate) => ['value' => $rate, 'label' => "{$rate} %"], Product::TAX_RATES),
+            'vatOptions' => VatTreatment::selectOptions(),
             'canViewCost' => $request->user()->can('services.show.view_cost'),
             'canEditPrice' => true,
             // Cuantas fotos se le montan a cada servicio (Ajustes > Catalogo).
@@ -293,6 +295,7 @@ class ServiceController extends Controller
                 'online_price' => $service->online_price,
                 'cost' => $canViewCost ? $service->cost : null,
                 'tax_rate' => (float) $service->tax_rate,
+                'vat_treatment' => VatTreatment::normalize($service->tax_rate, $service->vat_treatment),
                 'pricing_mode' => $service->pricing_mode,
                 'open_price' => (bool) $service->open_price,
                 'is_active' => (bool) $service->is_active,
@@ -310,7 +313,7 @@ class ServiceController extends Controller
             ],
             'categories' => $this->categoryOptions($service->company_id),
             'pricingModes' => $this->options(Service::PRICING_LABELS),
-            'taxRates' => array_map(fn ($rate) => ['value' => $rate, 'label' => "{$rate} %"], Product::TAX_RATES),
+            'vatOptions' => VatTreatment::selectOptions(),
             'canViewCost' => $canViewCost,
             'canEditPrice' => $request->user()->can('services.show.edit_price'),
             'imageLimit' => $this->catalogImages->limit((int) $service->company_id),

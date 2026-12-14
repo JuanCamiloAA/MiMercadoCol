@@ -175,6 +175,12 @@ export interface BrandProps {
     navigation: NavigationOverrides | null;
 }
 
+export interface EInvoicingShared {
+    status: 'off' | 'setup' | 'live';
+    /** Si el plan de la empresa incluye el módulo. */
+    available: boolean;
+}
+
 export interface PageProps {
     auth: { user: AuthUser | null };
     customer: StorefrontCustomer | null;
@@ -200,6 +206,8 @@ export interface PageProps {
     activeCompanyId: number | null;
     /** El super usuario en «Todas las empresas». */
     isConsolidatedView: boolean;
+    /** Facturación electrónica de la empresa activa; null en consolidado y en la tienda. */
+    einvoicing: EInvoicingShared | null;
     membershipNotice: MembershipNotice | null;
     activeStore: ActiveStore | null;
     storesForSelector: StoreOption[];

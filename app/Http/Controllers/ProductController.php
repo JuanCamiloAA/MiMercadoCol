@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Fiscal\VatTreatment;
 use App\Http\Requests\StoreProductRequest;
 use App\Http\Requests\UpdateProductRequest;
 use App\Models\Category;
@@ -35,6 +36,13 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ProductController extends Controller
 {
+    /** El filtro por IVA del listado. */
+    public const VAT_FILTERS = [
+        'zero' => 'Al 0 % (exentos y excluidos)',
+        VatTreatment::EXEMPT => 'Exentos',
+        VatTreatment::EXCLUDED => 'Excluidos',
+    ];
+
     public function __construct(
         protected StockService $stock,
         protected CatalogImages $catalogImages,
@@ -54,6 +62,8 @@ class ProductController extends Controller
             'status' => $request->string('status')->toString(),
             'stock' => $request->string('stock')->toString(),
             'type' => $request->string('type')->toString(),
+            // `zero`: los del 0 %, para revisar cuales son exentos y cuales excluidos.
+            'vat' => in_array($request->string('vat')->toString(), array_keys(self::VAT_FILTERS), true) ? $request->string('vat')->toString() : '',
             // Por defecto una familia sale en una sola fila y se despliega para ver cada
             // subarticulo; `ungroup` los muestra sueltos.
             'ungroup' => $request->string('ungroup')->toString() === '1' ? '1' : '',
@@ -78,6 +88,9 @@ class ProductController extends Controller
                 ->when($filters['status'] !== '', fn ($query) => $query->where('products.is_active', $filters['status'] === 'active'))
                 ->when($filters['type'] === 'single', fn ($query) => $query->whereNull('products.product_family_id'))
                 ->when($filters['type'] === 'family', fn ($query) => $query->whereNotNull('products.product_family_id'))
+                ->when($filters['vat'] === 'zero', fn ($query) => $query->where('products.tax_rate', '<=', 0))
+                ->when($filters['vat'] === VatTreatment::EXEMPT, fn ($query) => $query->where('products.tax_rate', '<=', 0)->where('products.vat_treatment', VatTreatment::EXEMPT))
+                ->when($filters['vat'] === VatTreatment::EXCLUDED, fn ($query) => $query->where('products.vat_treatment', VatTreatment::EXCLUDED))
                 // Se compara contra la suma de las bodegas de la sede: un articulo con cero en el
                 // piso y doscientos atras no esta agotado, esta mal repuesto.
                 ->when($filters['stock'] === 'low', fn ($query) => $query->whereRaw(
@@ -113,6 +126,7 @@ class ProductController extends Controller
             'categories' => $this->categoryOptions($companyId),
             'suppliers' => $this->supplierOptions($companyId),
             'canViewCost' => $request->user()->can('products.show.view_cost'),
+            'vatFilters' => collect(self::VAT_FILTERS)->map(fn (string $label, string $value) => ['value' => $value, 'label' => $label])->values(),
         ]);
     }
 
@@ -129,6 +143,7 @@ class ProductController extends Controller
             'initialStocks' => [],
             // Cuantas fotos se le montan a cada articulo (Ajustes > Catalogo).
             'imageLimit' => $this->catalogImages->limit($companyId),
+            'vatOptions' => VatTreatment::selectOptions(),
         ]);
     }
 
@@ -227,6 +242,7 @@ class ProductController extends Controller
                 'wholesale_price' => $product->wholesale_price,
                 'online_price' => $product->online_price,
                 'tax_rate' => $product->tax_rate,
+                'vat_treatment' => VatTreatment::normalize($product->tax_rate, $product->vat_treatment),
                 'min_stock' => $product->min_stock,
                 'track_lots' => (bool) $product->track_lots,
                 'allow_negative_stock' => (bool) $product->allow_negative_stock,
@@ -248,6 +264,7 @@ class ProductController extends Controller
                 'is_cover' => $image->path === $product->image_path,
             ])->values(),
             'imageLimit' => $this->catalogImages->limit((int) $product->company_id),
+            'vatOptions' => VatTreatment::selectOptions(),
         ]);
     }
 
@@ -413,7 +430,7 @@ class ProductController extends Controller
                     $product->category?->name,
                     $product->supplier?->name,
                     $product->unit,
-                    $product->tax_rate,
+                    VatTreatment::forExport($product->tax_rate, $product->vat_treatment),
                     $product->price,
                     $product->min_stock,
                     $product->is_active ? 'Si' : 'No',

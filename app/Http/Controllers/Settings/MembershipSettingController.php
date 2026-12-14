@@ -3,18 +3,22 @@
 namespace App\Http\Controllers\Settings;
 
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\Platform\MembershipBillingController;
 use App\Http\Requests\Settings\PayMembershipRequest;
 use App\Http\Requests\Settings\ScheduleMembershipChangeRequest;
 use App\Http\Requests\Settings\ToggleAutoRenewRequest;
 use App\Http\Requests\Settings\UpdatePaymentCardRequest;
 use App\Models\BillingCycle;
 use App\Models\Company;
+use App\Models\FiscalDocument;
 use App\Models\MembershipCharge;
+use App\Models\MembershipInvoice;
 use App\Models\MembershipPlan;
 use App\Services\Membership\MembershipBillingService;
 use App\Services\Membership\MembershipService;
 use App\Services\PlatformSettingsService;
 use App\Support\TenantContext;
+use App\Support\Uploads;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -171,6 +175,39 @@ class MembershipSettingController extends Controller
             'platformName' => $platform->name(),
             'supportEmail' => $platform->get('platform.support_email'),
         ])->setPaper('letter')->download("comprobante-{$charge->reference}.pdf");
+    }
+
+    /** La factura de membresia en PDF: la misma que ve la plataforma. */
+    public function invoice(MembershipInvoice $invoice, PlatformSettingsService $platform): Response
+    {
+        abort_unless((int) $invoice->company_id === (int) $this->company()->id, 404);
+
+        return MembershipBillingController::invoicePdf($invoice, $platform);
+    }
+
+    /**
+     * La factura o la nota electronica que emitio la plataforma, ya aceptada. Solo lo que ya esta
+     * guardado: pedirle el archivo al proveedor es cosa de la plataforma, con su cuenta.
+     */
+    public function electronic(MembershipInvoice $invoice, string $format, Request $request): Response
+    {
+        abort_unless((int) $invoice->company_id === (int) $this->company()->id, 404);
+
+        $noteId = $request->integer('nota') ?: null;
+        $document = FiscalDocument::query()->withoutGlobalScopes()
+            ->where('membership_invoice_id', $invoice->id)
+            ->when($noteId, fn ($query) => $query->where('membership_credit_note_id', $noteId), fn ($query) => $query->whereNull('membership_credit_note_id'))
+            ->where('is_test', false)
+            ->where('status', FiscalDocument::STATUS_ACCEPTED)
+            ->latest('id')
+            ->first();
+
+        $path = $document?->{$format === 'xml' ? 'xml_path' : 'pdf_path'};
+        abort_if(! $path || ! Uploads::privateDisk()->exists($path), 404);
+
+        return Uploads::privateDisk()->download($path, ($document->full_number ?: $document->uuid).'.'.$format, [
+            'Content-Type' => $format === 'xml' ? 'application/xml' : 'application/pdf',
+        ]);
     }
 
     protected function company(): Company

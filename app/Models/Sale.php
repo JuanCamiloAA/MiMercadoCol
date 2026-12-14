@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Sale extends Model
 {
@@ -64,6 +65,17 @@ class Sale extends Model
     public function payments(): HasMany
     {
         return $this->hasMany(SalePayment::class);
+    }
+
+    /**
+     * El documento electronico de la venta (POS o factura; no las pruebas ni las notas). Lo mismo
+     * que `FiscalDocumentService::documentFor`, para cargarlo con `with` en un listado.
+     */
+    public function fiscalDocument(): HasOne
+    {
+        return $this->hasOne(FiscalDocument::class)
+            ->whereIn('document_type', [FiscalDocument::TYPE_POS, FiscalDocument::TYPE_INVOICE])
+            ->where('is_test', false);
     }
 
     /** Las devoluciones que se le han hecho a esta venta (no la venta en negativo). */

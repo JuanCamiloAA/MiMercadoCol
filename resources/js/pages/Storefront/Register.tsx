@@ -1,5 +1,6 @@
 import { useForm } from '@inertiajs/react';
-import type { FormEvent, ReactNode } from 'react';
+import { EyeIcon, EyeSlashIcon } from '@phosphor-icons/react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { openLogin } from '@/components/storefront/login-dialog';
 import StoreLayout from '@/layouts/StoreLayout';
 
@@ -156,14 +157,37 @@ function TextInput({
     autoComplete?: string;
     mono?: boolean;
 }) {
-    return (
+    const [visible, setVisible] = useState(false);
+    const isPassword = type === 'password';
+
+    const input = (
         <input
-            type={type}
+            type={isPassword && visible ? 'text' : type}
             value={value}
             inputMode={inputMode}
             autoComplete={autoComplete}
             onChange={(event) => onChange(event.target.value)}
-            className={`h-12 w-full rounded-[12px] border border-[var(--line)] bg-[var(--surface)] px-3 text-[15px] focus:border-[var(--accent)] focus:outline-none ${mono ? 'tabular-nums' : ''}`}
+            className={`h-12 w-full rounded-[12px] border border-[var(--line)] bg-[var(--surface)] px-3 text-[15px] focus:border-[var(--accent)] focus:outline-none ${mono ? 'tabular-nums' : ''} ${isPassword ? 'pr-12' : ''}`}
         />
+    );
+
+    if (!isPassword) {
+        return input;
+    }
+
+    // El mismo ojo del dialogo de ingreso (`LoginDialog`).
+    return (
+        <div className="relative">
+            {input}
+            <button
+                type="button"
+                onClick={() => setVisible((current) => !current)}
+                aria-label={visible ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                aria-pressed={visible}
+                className="absolute inset-y-0 right-0 grid w-12 place-items-center text-[var(--muted)] hover:text-[var(--text)]"
+            >
+                {visible ? <EyeSlashIcon size={20} /> : <EyeIcon size={20} />}
+            </button>
+        </div>
     );
 }

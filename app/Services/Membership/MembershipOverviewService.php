@@ -39,14 +39,26 @@ class MembershipOverviewService
         $entitlement = $this->entitlements->for($company);
 
         $quote = null;
+        $presenter = app(MembershipBillingPresenter::class);
+        // Con una factura por pagar, «Pagar» cobra su saldo (`createPending`): eso es lo que se muestra.
+        $open = app(MembershipInvoiceService::class)->openInvoice($company);
 
-        if ($company->plan && $company->cycle) {
+        if ($open) {
+            $quote = [
+                'amount' => $open->balance(),
+                'concept' => $open->concept,
+                'starts_at' => $open->period_starts_at?->toIso8601String(),
+                'ends_at' => $open->period_ends_at?->toIso8601String(),
+                'invoice_number' => $open->number,
+            ];
+        } elseif ($company->plan && $company->cycle) {
             $next = $this->billing->quote($company);
             $quote = [
                 'amount' => $next['amount'],
                 'concept' => $next['concept'],
                 'starts_at' => $next['starts']->toIso8601String(),
                 'ends_at' => $next['ends']->toIso8601String(),
+                'invoice_number' => null,
             ];
         }
 
@@ -142,6 +154,9 @@ class MembershipOverviewService
                     'reference' => $charge->reference,
                     'failure_reason' => $charge->failure_reason,
                 ])->values()->all(),
+            // Sus facturas de membresia, con saldo, notas y la factura electronica si salio.
+            'invoices' => $presenter->companyInvoices($company, 24)->values()->all(),
+            'withdrawn_at' => $company->membership_withdrawn_at?->toIso8601String(),
         ];
     }
 

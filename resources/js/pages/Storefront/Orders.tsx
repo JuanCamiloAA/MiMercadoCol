@@ -1,5 +1,5 @@
 import { Link } from '@inertiajs/react';
-import { ClipboardTextIcon } from '@phosphor-icons/react';
+import { ClipboardTextIcon, FilePdfIcon } from '@phosphor-icons/react';
 import { Badge } from '@/components/ui/Misc';
 import { Pagination } from '@/components/ui/Table';
 import StoreLayout from '@/layouts/StoreLayout';
@@ -14,6 +14,8 @@ interface OrderRow {
     status_label: string;
     total: number;
     placed_at: string;
+    /** El PDF de la factura electrónica, cuando ya está aceptada. */
+    invoice_url: string | null;
 }
 
 interface OrdersProps {
@@ -64,6 +66,13 @@ export default function StorefrontOrders({ orders }: OrdersProps) {
                                         <span className="mt-1 block text-[14px] font-semibold tabular-nums">{money(order.total)}</span>
                                     </span>
                                 </Link>
+                                {/* Fuera de la tarjeta: un enlace dentro de otro no es HTML válido. */}
+                                {order.invoice_url && (
+                                    <a href={order.invoice_url} className="mt-1 inline-flex items-center gap-1.5 px-1 text-[12.5px] font-medium text-[var(--accent)] hover:underline">
+                                        <FilePdfIcon size={14} />
+                                        Descargar factura (PDF)
+                                    </a>
+                                )}
                             </li>
                         ))}
                     </ul>

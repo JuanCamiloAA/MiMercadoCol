@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Fiscal\VatTreatment;
 use App\Models\Product;
 use App\Services\Catalog\CatalogImages;
 use App\Support\ScanCodeGuard;
@@ -45,6 +46,7 @@ class UpdateProductRequest extends FormRequest
             'wholesale_price' => ['nullable', 'integer', 'min:0'],
             'online_price' => ['nullable', 'integer', 'min:0'],
             'tax_rate' => ['required', 'numeric', Rule::in(Product::TAX_RATES)],
+            'vat_treatment' => VatTreatment::rule(),
             'min_stock' => ['required', 'integer', 'min:0'],
             'track_lots' => ['boolean'],
             'allow_negative_stock' => ['boolean'],
@@ -75,6 +77,7 @@ class UpdateProductRequest extends FormRequest
     {
         $validator->after(function (Validator $validator) {
             app(CatalogImages::class)->check($validator, (int) TenantContext::activeCompanyId(), $this->route('product')->images()->count(), count((array) $this->file('images', [])));
+            VatTreatment::check($validator, $this->input('tax_rate'), $this->input('vat_treatment'));
         });
     }
 }

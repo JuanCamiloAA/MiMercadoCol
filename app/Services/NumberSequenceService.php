@@ -3,6 +3,8 @@
 namespace App\Services;
 
 use App\Models\DocumentCounter;
+use App\Models\FiscalNumberingRange;
+use App\Services\Fiscal\RangeExhausted;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -101,5 +103,51 @@ class NumberSequenceService
     public function nextOrderNumber(int $companyId): string
     {
         return (string) (1000 + $this->next($companyId, 'order'));
+    }
+
+    /**
+     * El siguiente numero de una numeracion fiscal autorizada.
+     *
+     * Bloquea la fila del contador dentro de la transaccion de quien pide (la de la venta): la
+     * primera vez arranca en `from_number - 1`, y si se pasa de `to_number` lanza `RangeExhausted`
+     * sin gastar el numero. Nunca `count() + 1`.
+     */
+    public function nextInRange(FiscalNumberingRange $range): int
+    {
+        return DB::transaction(function () use ($range) {
+            $counter = DocumentCounter::query()
+                ->where('company_id', $range->company_id)
+                ->where('store_id', 0)
+                ->where('key', self::fiscalKey($range))
+                ->lockForUpdate()
+                ->first();
+
+            if (! $counter) {
+                $counter = DocumentCounter::create([
+                    'company_id' => $range->company_id,
+                    'store_id' => 0,
+                    'key' => self::fiscalKey($range),
+                    'last_number' => max(0, (int) $range->from_number - 1),
+                ]);
+            }
+
+            // Un rango que se corrio hacia adelante (desde mas alto) no reusa numeros de abajo.
+            $next = max((int) $counter->last_number + 1, (int) $range->from_number);
+
+            if ($next > (int) $range->to_number) {
+                throw new RangeExhausted($range);
+            }
+
+            $counter->last_number = $next;
+            $counter->save();
+
+            return $next;
+        });
+    }
+
+    /** La llave del contador de una numeracion fiscal (cabe en los 30 de `document_counters.key`). */
+    public static function fiscalKey(FiscalNumberingRange $range): string
+    {
+        return 'fiscal:'.$range->id;
     }
 }

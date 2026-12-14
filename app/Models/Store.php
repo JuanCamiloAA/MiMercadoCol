@@ -15,7 +15,7 @@ class Store extends Model
 
     protected $fillable = [
         'company_id', 'name', 'code', 'address', 'city', 'latitude', 'longitude', 'phone',
-        'opens_at', 'closes_at', 'suggested_cash_base', 'is_active',
+        'opens_at', 'closes_at', 'suggested_cash_base', 'is_active', 'municipality_code', 'postal_code',
     ];
 
     protected function casts(): array

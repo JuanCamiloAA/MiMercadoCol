@@ -1,5 +1,5 @@
 import { Link, router } from '@inertiajs/react';
-import { ArrowUUpLeftIcon, CheckCircleIcon, CircleIcon, PhoneIcon } from '@phosphor-icons/react';
+import { ArrowUUpLeftIcon, CheckCircleIcon, CircleIcon, FilePdfIcon, PhoneIcon } from '@phosphor-icons/react';
 import { useState } from 'react';
 import StoreLayout from '@/layouts/StoreLayout';
 import { cn } from '@/lib/cn';
@@ -42,6 +42,8 @@ interface TrackingProps {
         histories: { id: number; to_status: string; to_label: string; note: string | null; changed_at: string }[];
         /** Lo que pagó (o tiene apartado) el saldo a favor. */
         store_credit_amount: number;
+        /** El PDF de la factura electrónica, cuando ya está aceptada. */
+        invoice_url: string | null;
     };
     returns: {
         id: number;
@@ -216,6 +218,17 @@ export default function StorefrontOrderTracking({ order, returns, canRequestRetu
                         </dd>
                     </div>
                 </dl>
+
+                {/* Un archivo, no una página de Inertia: va con <a> para que el navegador lo baje. */}
+                {order.invoice_url && (
+                    <a
+                        href={order.invoice_url}
+                        className="mt-3 flex h-11 items-center justify-center gap-2 rounded-[11px] border border-[var(--line)] text-[13.5px] font-medium"
+                    >
+                        <FilePdfIcon size={16} />
+                        Descargar factura (PDF)
+                    </a>
+                )}
             </section>
 
             {(returns.length > 0 || canRequestReturn) && (

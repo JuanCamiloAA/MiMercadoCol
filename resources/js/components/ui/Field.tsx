@@ -1,5 +1,6 @@
+import { EyeIcon, EyeSlashIcon } from '@phosphor-icons/react';
 import type { InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react';
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import { cn } from '@/lib/cn';
 
 const CONTROL =
@@ -45,11 +46,34 @@ interface InputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'size' 
     suffix?: ReactNode;
     big?: boolean;
     containerClassName?: string;
+    /** En `type="password"`, el ojo para ver lo escrito. Viene puesto; `false` lo quita (el CVC de una tarjeta). */
+    reveal?: boolean;
 }
 
-export function Input({ label, hint, error, required, prefix, suffix, big, className, containerClassName, ...props }: InputProps) {
+export function Input({ label, hint, error, required, prefix, suffix, big, reveal = true, type, className, containerClassName, ...props }: InputProps) {
     const generatedId = useId();
     const id = props.id ?? generatedId;
+    const [visible, setVisible] = useState(false);
+
+    // Todo campo de contraseña trae su ojo, salvo que quien lo usa ya ponga algo a la derecha.
+    const revealable = type === 'password' && reveal && suffix === undefined;
+    const trailing = revealable ? (
+        <button
+            type="button"
+            onClick={() => setVisible((current) => !current)}
+            aria-label={visible ? 'Ocultar la contraseña' : 'Mostrar la contraseña'}
+            aria-pressed={visible}
+            className={cn(
+                '-mr-2 grid place-items-center rounded-chip text-[var(--muted)] transition-colors',
+                'hover:bg-[var(--surface-2)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]',
+                big ? 'size-9' : 'size-8',
+            )}
+        >
+            {visible ? <EyeSlashIcon size={18} /> : <EyeIcon size={18} />}
+        </button>
+    ) : (
+        suffix
+    );
 
     return (
         <Field label={label} hint={hint} error={error} required={required} htmlFor={id} className={containerClassName}>
@@ -57,18 +81,19 @@ export function Input({ label, hint, error, required, prefix, suffix, big, class
                 {prefix && <span className="pointer-events-none absolute left-3 text-[var(--muted)]">{prefix}</span>}
                 <input
                     id={id}
+                    type={revealable && visible ? 'text' : type}
                     className={cn(
                         CONTROL,
                         // `big` es el de la caja: no se encoge con la densidad.
                         big ? 'h-11' : 'h-[calc(2.5rem*var(--density))]',
                         prefix && 'pl-9',
-                        suffix && 'pr-10',
+                        trailing && 'pr-10',
                         error && 'border-[var(--danger)]',
                         className,
                     )}
                     {...props}
                 />
-                {suffix && <span className="absolute right-3 text-[var(--muted)]">{suffix}</span>}
+                {trailing && <span className="absolute right-3 text-[var(--muted)]">{trailing}</span>}
             </div>
         </Field>
     );

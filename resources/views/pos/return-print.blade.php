@@ -119,6 +119,20 @@
     <div class="small">Fuera de plazo, autorizó {{ $return->windowApprovedBy?->name }}.</div>
 @endif
 
+@if ($fiscal_note)
+    <hr>
+    <div class="center small">
+        <div class="bold">{{ $fiscal_note['title'] }}{{ $fiscal_note['number'] ? ' '.$fiscal_note['number'] : '' }}</div>
+        <div>{{ $fiscal_note['status_label'] }}</div>
+        @if ($fiscal_note['accepted'] && $fiscal_note['code'])
+            <div>{{ $fiscal_note['code_label'] }}</div>
+            <div style="word-break: break-all;">{{ $fiscal_note['code'] }}</div>
+        @else
+            <div>Documento electrónico en proceso</div>
+        @endif
+    </div>
+@endif
+
 <hr>
 
 <div class="center small">

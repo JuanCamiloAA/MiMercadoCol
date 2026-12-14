@@ -33,6 +33,9 @@ class DatabaseSeeder extends Seeder
             // La tienda de ropa va al final: trae su propia historia de cuatro semanas, con su tienda
             // en linea y sus promociones, y no la tocan los seeders de mercado de arriba.
             FashionCompanySeeder::class,
+            // Al final, cuando ya no queda nada por vender: deja la facturacion electronica de la
+            // empresa de demostracion en preparacion, que no emite.
+            FiscalDemoSeeder::class,
         ]);
     }
 }

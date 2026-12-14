@@ -15,6 +15,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/Button';
+import { Toggle } from '@/components/ui/Field';
 import { ConfirmDialog, Modal } from '@/components/ui/Modal';
 import PosLayout from '@/layouts/PosLayout';
 import { cn } from '@/lib/cn';
@@ -24,6 +25,7 @@ import type { PresentedPaymentMethod } from '@/components/payments/payment-icons
 import GatewayWaitDialog, { type GatewayPaymentState } from '@/pages/Pos/components/GatewayWaitDialog';
 import PaymentDialog, { type GatewayRequest, type PaymentPayload } from '@/pages/Pos/components/PaymentDialog';
 import ReturnDialog, { type ExchangeDraft } from '@/pages/Pos/components/ReturnDialog';
+import { FiscalBuyerDialog, type FiscalCatalog, type PosFiscalData } from '@/pages/Pos/components/FiscalBuyerDialog';
 import ServiceLineCard from '@/pages/Pos/components/ServiceLineCard';
 import { TilePhoto, type TileStyle } from '@/pages/Pos/components/TilePhoto';
 import {
@@ -99,6 +101,13 @@ interface PosCustomer {
     available_credit: number;
     /** Saldo a favor por devoluciones: se cobra como un medio de pago. */
     store_credit?: number;
+    /** El consumidor final genérico: no se le factura a su nombre. */
+    is_generic?: boolean;
+    /** Facturación electrónica: si se le puede facturar ya y, si no, qué le falta. */
+    fiscal_ready?: boolean;
+    fiscal_missing?: string[];
+    fiscal_missing_keys?: string[];
+    fiscal?: PosFiscalData | null;
 }
 
 /** Un artículo suelto o un servicio. Los tiquetes suspendidos de antes no traen `kind`: son artículos. */
@@ -151,7 +160,8 @@ interface HeldTicket {
     customer: PosCustomer | null;
     /** El nombre con que se suspendio, aunque el cliente ya no este activo. */
     customer_name: string | null;
-    payload: { items: CartLine[]; customer_id: number | null };
+    /** `einvoice_requested` no existe en los suspendidos de antes: es falso. */
+    payload: { items: CartLine[]; customer_id: number | null; einvoice_requested?: boolean };
     created_at: string;
 }
 
@@ -244,6 +254,17 @@ interface PosSaleProps {
     /** Un cobro por QR o datafono que seguia esperando al recargar. */
     pendingGatewayReference: string | null;
     posLayout: PosLayoutSettings;
+    /** Facturación electrónica: nulo si la empresa no emite, y la caja no pinta nada fiscal. */
+    einvoicePos: EInvoicePos | null;
+}
+
+interface EInvoicePos extends FiscalCatalog {
+    /** Desde cuánto la venta sale como factura aunque nadie la pida (tope en UVT). Solo para avisar. */
+    threshold: number | null;
+    /** Cuánto se espera la respuesta de la DIAN después de cobrar. */
+    wait_seconds: number;
+    /** Si el cajero puede crear o completar los datos de facturación de un cliente. */
+    can_edit_buyer: boolean;
 }
 
 /**
@@ -328,8 +349,14 @@ export default function PosSale({
     paymentPollSeconds,
     pendingGatewayReference,
     posLayout,
+    einvoicePos,
 }: PosSaleProps) {
     const { errors, flash } = usePage<PageProps>().props;
+    // «Factura electrónica» encendida en este tiquete. Solo existe si la empresa emite.
+    const [invoiceRequested, setInvoiceRequested] = useState(false);
+    // «Datos de facturación»: crear el cliente (null) o completar el del tiquete. `resume` vuelve al
+    // cobro al guardar: se abrió desde ahí.
+    const [fiscalDialog, setFiscalDialog] = useState<{ customer: PosCustomer | null; resume: boolean } | null>(null);
 
     const [products, setProducts] = useState<PosProduct[]>(initialProducts);
     const [services, setServices] = useState<PosService[]>(initialServices);
@@ -913,9 +940,40 @@ export default function PosSale({
         setAddingTo(null);
     };
 
+    // El cliente a cuyo nombre saldría la factura; el consumidor final genérico no cuenta.
+    const invoiceCustomer = customer && !customer.is_generic ? customer : null;
+    const invoiceProblem = !invoiceCustomer
+        ? 'Elige el cliente de la factura.'
+        : invoiceCustomer.fiscal_ready
+          ? null
+          : `Le falta: ${(invoiceCustomer.fiscal_missing ?? []).join(', ').toLowerCase()}.`;
+
+    /**
+     * Encender «Factura electrónica» exige cliente: sin él se abre el buscador, y si al cliente le
+     * faltan datos se abre «Datos de facturación» con solo eso. El servidor revisa igual al cobrar.
+     */
+    const toggleInvoice = (next: boolean) => {
+        setInvoiceRequested(next);
+
+        if (!next || !einvoicePos) {
+            return;
+        }
+
+        if (!invoiceCustomer) {
+            setModal('customer');
+
+            return;
+        }
+
+        if (!invoiceCustomer.fiscal_ready && einvoicePos.can_edit_buyer) {
+            setFiscalDialog({ customer: invoiceCustomer, resume: false });
+        }
+    };
+
     const clearTicket = () => {
         setCart([]);
         setCustomer(null);
+        setInvoiceRequested(false);
         setApprovals({});
         setExchange(null);
         setLeftoverMethod('cash');
@@ -953,7 +1011,7 @@ export default function PosSale({
 
     /** «Vaciar» a mano: un toque errado no puede costar el tiquete entero. */
     const emptyTicket = () => {
-        const before = { cart, customer, approvals, exchange, leftoverMethod };
+        const before = { cart, customer, approvals, exchange, leftoverMethod, invoiceRequested };
         const lines = cart.length;
 
         clearTicket();
@@ -961,6 +1019,7 @@ export default function PosSale({
         offerUndo('ticket', 'Tiquete vaciado', `${lines} ${lines === 1 ? 'artículo' : 'artículos'} · ${money(totals.total)}`, () => {
             setCart(before.cart);
             setCustomer(before.customer);
+            setInvoiceRequested(before.invoiceRequested);
             setApprovals(before.approvals);
             setExchange(before.exchange);
             setLeftoverMethod(before.leftoverMethod);
@@ -1171,6 +1230,8 @@ export default function PosSale({
         ),
         payments,
         customer_id: customer?.id ?? exchange?.customer?.id ?? null,
+        // A crédito siempre lleva factura a nombre del cliente: la cartera es suya.
+        ...(einvoicePos ? { einvoice_requested: invoiceRequested || payments.some((payment) => payment.method === 'credit') } : {}),
         seller_employee_id: seller,
         // La caja viaja con el tiquete: la plata entra al cajon en el que se cobro.
         register_session_id: session.id,
@@ -1218,7 +1279,7 @@ export default function PosSale({
                         label: `Cobro por pasarela ${new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })}`,
                         total: totals.total,
                         customer_id: customerId,
-                        payload: { items: cart, customer_id: customerId },
+                        payload: { items: cart, customer_id: customerId, einvoice_requested: invoiceRequested },
                     },
                 }),
             });
@@ -1279,6 +1340,7 @@ export default function PosSale({
 
             setCart(ticket.payload.items.map((item) => normalizeLine(item)));
             setCustomer(ticket.customer);
+            setInvoiceRequested(Boolean(einvoicePos && ticket.customer && ticket.payload.einvoice_requested));
         }
 
         await fetch(route('pos.hold.destroy', heldId), {
@@ -1481,6 +1543,31 @@ export default function PosSale({
                         </span>
                         <span className="text-[0.71875rem] text-[var(--muted)]">{posLayout.shortcuts.customer}</span>
                     </button>
+
+                    {einvoicePos && (
+                        <div className="flex shrink-0 flex-col gap-1.5 border-b border-[var(--line)] px-4 py-2.5 text-[0.75rem]">
+                            <div className="flex items-center justify-between gap-3">
+                                <Toggle label="Factura electrónica" checked={invoiceRequested} onChange={toggleInvoice} />
+                                {invoiceRequested && invoiceCustomer && !invoiceCustomer.fiscal_ready && einvoicePos.can_edit_buyer && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setFiscalDialog({ customer: invoiceCustomer, resume: false })}
+                                        className="shrink-0 font-medium text-[var(--accent)] hover:underline"
+                                    >
+                                        Completar datos
+                                    </button>
+                                )}
+                            </div>
+                            {invoiceRequested && invoiceProblem && <p className="font-medium text-[var(--danger)]">{invoiceProblem}</p>}
+                            {invoiceRequested && !invoiceProblem && invoiceCustomer && (
+                                <p className="text-[var(--muted)]">A nombre de {invoiceCustomer.name}.</p>
+                            )}
+                            {!invoiceRequested && einvoicePos.threshold !== null && totals.total >= einvoicePos.threshold && (
+                                <p className="font-medium text-[var(--warn)]">Esta venta sale como factura electrónica: llega al tope en UVT.</p>
+                            )}
+                            {errors.customer_id && <p className="font-medium text-[var(--danger)]">{errors.customer_id}</p>}
+                        </div>
+                    )}
 
                     {customer?.credit_enabled && (
                         <div className="grid shrink-0 grid-cols-3 gap-2 border-b border-[var(--line)] bg-[var(--surface-2)] px-4 py-2.5 text-center">
@@ -1695,7 +1782,7 @@ export default function PosSale({
                 </aside>
             </div>
 
-            <LastSaleModal sale={lastSale} onClose={() => setLastSale(null)} />
+            <LastSaleModal sale={lastSale} onClose={() => setLastSale(null)} fiscalWaitSeconds={einvoicePos ? einvoicePos.wait_seconds : null} />
 
             <OpenPriceModal
                 prompt={pricePrompt}
@@ -1765,6 +1852,21 @@ export default function PosSale({
                         : undefined
                 }
                 confirmLabel={exchange ? 'Confirmar el cambio' : undefined}
+                einvoice={
+                    einvoicePos
+                        ? {
+                              requested: invoiceRequested,
+                              customerName: invoiceCustomer?.name ?? null,
+                              problem: invoiceProblem,
+                              onComplete: einvoicePos.can_edit_buyer
+                                  ? () => {
+                                        setModal(null);
+                                        setFiscalDialog({ customer: invoiceCustomer, resume: true });
+                                    }
+                                  : undefined,
+                          }
+                        : null
+                }
             />
 
             <GatewayWaitDialog
@@ -1785,9 +1887,48 @@ export default function PosSale({
                 onSelect={(selected) => {
                     setCustomer(selected);
                     setModal(null);
+
+                    // Con la factura pedida, a un cliente incompleto se le piden de una vez sus datos.
+                    if (einvoicePos?.can_edit_buyer && invoiceRequested && selected && !selected.is_generic && !selected.fiscal_ready) {
+                        setFiscalDialog({ customer: selected, resume: false });
+                    }
                 }}
                 current={customer}
+                onCreateFiscal={
+                    einvoicePos?.can_edit_buyer
+                        ? () => {
+                              setModal(null);
+                              setFiscalDialog({ customer: null, resume: false });
+                          }
+                        : undefined
+                }
             />
+
+            {einvoicePos && (
+                <FiscalBuyerDialog<PosCustomer>
+                    open={fiscalDialog !== null}
+                    onClose={() => {
+                        const resume = fiscalDialog?.resume ?? false;
+                        setFiscalDialog(null);
+
+                        if (resume) {
+                            setModal('payment');
+                        }
+                    }}
+                    customer={fiscalDialog?.customer ?? null}
+                    catalog={einvoicePos}
+                    onSaved={(saved) => {
+                        const resume = fiscalDialog?.resume ?? false;
+                        setCustomer(saved);
+                        setInvoiceRequested(true);
+                        setFiscalDialog(null);
+
+                        if (resume) {
+                            setModal('payment');
+                        }
+                    }}
+                />
+            )}
 
             <DiscountModal
                 open={modal === 'discount'}
@@ -1807,6 +1948,7 @@ export default function PosSale({
                 onClose={() => setModal(null)}
                 cart={cart}
                 customer={customer}
+                invoiceRequested={invoiceRequested}
                 total={totals.total}
                 onHeld={() => {
                     clearTicket();
@@ -1824,6 +1966,7 @@ export default function PosSale({
                     setCart(ticket.payload.items.map((item) => normalizeLine(item)));
                     // El cliente vuelve con el tiquete: no hay que pedirle los datos otra vez.
                     setCustomer(ticket.customer);
+                    setInvoiceRequested(Boolean(einvoicePos && ticket.customer && ticket.payload.einvoice_requested));
                     setModal(null);
 
                     if (ticket.customer_name && !ticket.customer) {
@@ -2450,7 +2593,102 @@ function SupervisorPinModal({
  * Se imprime en una pestana aparte para que el punto de venta no pierda el foco del
  * lector de codigo de barras.
  */
-function LastSaleModal({ sale, onClose }: { sale: LastSale | null; onClose: () => void }) {
+interface SaleFiscalDocument {
+    status: string;
+    status_label: string;
+    type_short: string;
+    full_number: string | null;
+    is_test: boolean;
+    settled: boolean;
+}
+
+/**
+ * Después de cobrar, la caja pregunta por el documento electrónico cada segundo, hasta
+ * `einvoicing.pos_wait_seconds`. Es un GET que no escribe nada; si no hay respuesta a tiempo, el
+ * tiquete sale con «Documento electrónico en proceso» y se reimprime desde «Ventas recientes».
+ */
+function useSaleFiscalStatus(saleId: number | null, waitSeconds: number | null): { text: string; tone: 'accent' | 'danger' | 'muted' } | null {
+    const [fiscalDoc, setFiscalDoc] = useState<SaleFiscalDocument | null>(null);
+    const [asked, setAsked] = useState(false);
+    const [timedOut, setTimedOut] = useState(false);
+
+    useEffect(() => {
+        setFiscalDoc(null);
+        setAsked(false);
+        setTimedOut(false);
+
+        if (saleId === null || waitSeconds === null) {
+            return;
+        }
+
+        let cancelled = false;
+        let attempts = 0;
+        let timer: number | undefined;
+
+        const ask = async () => {
+            attempts += 1;
+
+            try {
+                const response = await fetch(route('pos.sales.fiscal', saleId), { headers: { Accept: 'application/json' } });
+                const body = response.ok ? ((await response.json()) as { document: SaleFiscalDocument | null }) : null;
+
+                if (cancelled) {
+                    return;
+                }
+
+                setAsked(true);
+                setFiscalDoc(body?.document ?? null);
+
+                if (!body?.document || body.document.settled) {
+                    return;
+                }
+            } catch {
+                // Sin red se sigue intentando hasta el tope: el tiquete no depende de esto.
+            }
+
+            if (cancelled) {
+                return;
+            }
+
+            if (attempts >= Math.max(1, waitSeconds)) {
+                setTimedOut(true);
+
+                return;
+            }
+
+            timer = window.setTimeout(() => void ask(), 1000);
+        };
+
+        void ask();
+
+        return () => {
+            cancelled = true;
+            window.clearTimeout(timer);
+        };
+    }, [saleId, waitSeconds]);
+
+    if (saleId === null || waitSeconds === null || (asked && fiscalDoc === null)) {
+        return null;
+    }
+
+    if (!fiscalDoc || !fiscalDoc.settled) {
+        return timedOut
+            ? { text: 'Documento electrónico en proceso. Si lo necesitas, reimprímelo desde «Ventas recientes».', tone: 'muted' }
+            : { text: 'Enviando a la DIAN…', tone: 'muted' };
+    }
+
+    const name = `${fiscalDoc.type_short} ${fiscalDoc.full_number ?? ''}`.trim();
+
+    if (fiscalDoc.status === 'accepted') {
+        return { text: `${name} · Aceptado${fiscalDoc.is_test ? ' (prueba, sin validez fiscal)' : ''}`, tone: 'accent' };
+    }
+
+    return { text: `${name} · ${fiscalDoc.status_label}. Revísalo en Facturación electrónica; la venta quedó registrada.`, tone: 'danger' };
+}
+
+function LastSaleModal({ sale, onClose, fiscalWaitSeconds }: { sale: LastSale | null; onClose: () => void; fiscalWaitSeconds: number | null }) {
+    const fiscal = useSaleFiscalStatus(sale?.id ?? null, fiscalWaitSeconds);
+
     useEffect(() => {
         if (!sale) {
             return;
@@ -2498,6 +2736,18 @@ function LastSaleModal({ sale, onClose }: { sale: LastSale | null; onClose: () =
                     <p className="text-[0.78125rem] uppercase tracking-wide text-[var(--accent)]">Total cobrado</p>
                     <p className="font-mono text-[1.875rem] font-semibold leading-none text-[var(--accent)] tabular">{money(sale.total)}</p>
                 </div>
+
+                {fiscal && (
+                    <p
+                        className="rounded-control border px-3 py-2 text-center text-[0.78125rem]"
+                        style={{
+                            borderColor: fiscal.tone === 'danger' ? 'var(--danger)' : 'var(--line)',
+                            color: fiscal.tone === 'accent' ? 'var(--accent)' : fiscal.tone === 'danger' ? 'var(--danger)' : 'var(--muted)',
+                        }}
+                    >
+                        {fiscal.text}
+                    </p>
+                )}
 
                 {sale.exchange && (
                     <div className="rounded-card border border-[var(--line)] bg-[var(--surface-2)] p-3 text-[0.8125rem]">
@@ -2574,11 +2824,14 @@ function CustomerModal({
     onClose,
     onSelect,
     current,
+    onCreateFiscal,
 }: {
     open: boolean;
     onClose: () => void;
     onSelect: (customer: PosCustomer | null) => void;
     current: PosCustomer | null;
+    /** Con la factura electrónica, crear aquí mismo el cliente con sus datos de facturación. */
+    onCreateFiscal?: () => void;
 }) {
     const [search, setSearch] = useState('');
     const [results, setResults] = useState<PosCustomer[]>([]);
@@ -2628,6 +2881,17 @@ function CustomerModal({
                 <span className="text-[0.84375rem] font-medium">Consumidor final</span>
                 <span className="text-[0.75rem] text-[var(--muted)]">Sin datos</span>
             </button>
+
+            {onCreateFiscal && (
+                <button
+                    type="button"
+                    onClick={onCreateFiscal}
+                    className="mb-2 flex w-full items-center justify-between rounded-control border border-dashed border-[var(--line)] px-3 py-2.5 text-left transition-colors hover:bg-[var(--surface-2)]"
+                >
+                    <span className="text-[0.84375rem] font-medium">Cliente nuevo con datos de facturación</span>
+                    <PlusIcon size={16} className="text-[var(--muted)]" />
+                </button>
+            )}
 
             <ul className="flex max-h-[23.75rem] flex-col gap-1.5 overflow-y-auto">
                 {loading && <li className="py-4 text-center text-[0.8125rem] text-[var(--muted)]">Buscando…</li>}
@@ -2793,6 +3057,7 @@ function HoldModal({
     onClose,
     cart,
     customer,
+    invoiceRequested,
     total,
     onHeld,
 }: {
@@ -2800,6 +3065,8 @@ function HoldModal({
     onClose: () => void;
     cart: CartLine[];
     customer: PosCustomer | null;
+    /** La marca de «Factura electrónica» viaja con el tiquete suspendido. */
+    invoiceRequested: boolean;
     total: number;
     onHeld: () => void;
 }) {
@@ -2823,7 +3090,7 @@ function HoldModal({
                 Accept: 'application/json',
                 'X-CSRF-TOKEN': document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? '',
             },
-            body: JSON.stringify({ label, total, customer_id: customerId, payload: { items: cart, customer_id: customerId } }),
+            body: JSON.stringify({ label, total, customer_id: customerId, payload: { items: cart, customer_id: customerId, einvoice_requested: invoiceRequested } }),
         });
 
         setSaving(false);

@@ -117,6 +117,17 @@
     <div class="muted">Registrada fuera del plazo de devolución; autorizó {{ $return->windowApprovedBy?->full_name }}.</div>
 @endif
 
+@if ($fiscal_note)
+    <div class="box">
+        <strong>{{ $fiscal_note['title'] }}{{ $fiscal_note['number'] ? ' '.$fiscal_note['number'] : '' }}</strong> · {{ $fiscal_note['status_label'] }}
+        @if ($fiscal_note['accepted'] && $fiscal_note['code'])
+            <div class="muted" style="word-wrap: break-word;">{{ $fiscal_note['code_label'] }} {{ $fiscal_note['code'] }}</div>
+        @else
+            <div class="muted">Documento electrónico en proceso.</div>
+        @endif
+    </div>
+@endif
+
 <table class="sign">
     <tr>
         <td><div class="line">Recibe por la tienda — {{ ($return->resolvedBy ?? $return->receivedBy ?? $return->createdBy)?->full_name }}</div></td>

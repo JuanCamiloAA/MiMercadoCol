@@ -2,6 +2,7 @@ import { router, useForm } from '@inertiajs/react';
 import { CreditCardIcon, DownloadSimpleIcon, LockSimpleIcon, WarningCircleIcon } from '@phosphor-icons/react';
 import { type FormEvent, useEffect, useState } from 'react';
 import { MembershipBadge, UsageMeter } from '@/components/membership/MembershipParts';
+import { InvoiceStatusBadges, periodLabel } from '@/components/platform/membership-billing/parts';
 import { EntitlementTree } from '@/components/membership/PlanTree';
 import { Button } from '@/components/ui/Button';
 import { Card, CardHeader } from '@/components/ui/Card';
@@ -225,6 +226,98 @@ function MembershipPanel({ membership: m }: { membership: MembershipOverview }) 
                 </Card>
             )}
 
+            {m.withdrawn_at && (
+                <p className="rounded-control border border-[var(--warn)]/40 bg-[var(--warn-soft)] px-3 py-2.5 text-[0.8125rem] text-[var(--warn)]">
+                    Informaste tu retiro el {date(m.withdrawn_at)}: la membresía termina {m.ends_at ? `el ${date(m.ends_at)}` : 'al vencer el periodo pagado'} y no se renueva.
+                </p>
+            )}
+
+            {/* 6. Facturas: cada cobro genera la suya, con su saldo y, si salió, la factura electrónica. */}
+            <Card padded={false}>
+                <div className="p-5 pb-3">
+                    <CardHeader title="Facturas" description="Cada cobro de la membresía genera su factura. Las notas crédito salen cuando se acredita algo a una de ellas." className="mb-0" />
+                </div>
+                {m.invoices.length === 0 ? (
+                    <p className="px-5 pb-5 text-[0.875rem] text-[var(--muted)]">Todavía no hay facturas.</p>
+                ) : (
+                    <Table name="settings-membership-invoices">
+                        <THead>
+                            <TR>
+                                <TH>Factura</TH>
+                                <TH>Periodo</TH>
+                                <TH align="right">Total</TH>
+                                <TH align="right">Saldo</TH>
+                                <TH>Estado</TH>
+                                <TH>Descargas</TH>
+                            </TR>
+                        </THead>
+                        <TBody>
+                            {m.invoices.map((invoice) => (
+                                <TR key={invoice.id}>
+                                    <TD>
+                                        <span className="font-mono font-medium">{invoice.number}</span>
+                                        <span className="block text-[0.75rem] text-[var(--muted)]">{invoice.issued_at ? date(invoice.issued_at) : '—'}</span>
+                                    </TD>
+                                    <TD>
+                                        <span className="block">{invoice.concept}</span>
+                                        <span className="text-[0.75rem] text-[var(--muted)]">{periodLabel(invoice)}</span>
+                                    </TD>
+                                    <TD align="right">
+                                        <span className="font-mono tabular">{money(invoice.total)}</span>
+                                    </TD>
+                                    <TD align="right">
+                                        <span className="font-mono tabular">{invoice.refund_pending > 0 ? `A tu favor ${money(invoice.refund_pending)}` : money(invoice.balance)}</span>
+                                        {invoice.due_at && invoice.balance > 0 && <span className="block text-[0.75rem] text-[var(--muted)]">Vence {date(invoice.due_at)}</span>}
+                                    </TD>
+                                    <TD>
+                                        <InvoiceStatusBadges invoice={invoice} />
+                                        {invoice.credit_notes.map((note) => (
+                                            <span key={note.id} className="mt-1 block text-[0.75rem] text-[var(--muted)]">
+                                                Nota {note.number} · {money(note.amount)}
+                                                {note.document?.status === 'accepted' && (
+                                                    <a
+                                                        href={route('settings.membership.electronic', { invoice: invoice.id, format: 'pdf', nota: note.id })}
+                                                        className="ml-1 font-medium text-[var(--accent)] hover:underline"
+                                                    >
+                                                        PDF electrónica
+                                                    </a>
+                                                )}
+                                            </span>
+                                        ))}
+                                    </TD>
+                                    <TD>
+                                        <span className="flex flex-col gap-1">
+                                            <a
+                                                href={route('settings.membership.invoice', invoice.id)}
+                                                className="inline-flex items-center gap-1 text-[0.8125rem] font-medium text-[var(--accent)] hover:underline"
+                                            >
+                                                <DownloadSimpleIcon size={14} /> Factura
+                                            </a>
+                                            {invoice.document?.status === 'accepted' && (
+                                                <>
+                                                    <a
+                                                        href={route('settings.membership.electronic', { invoice: invoice.id, format: 'pdf' })}
+                                                        className="inline-flex items-center gap-1 text-[0.8125rem] font-medium text-[var(--accent)] hover:underline"
+                                                    >
+                                                        <DownloadSimpleIcon size={14} /> Electrónica (PDF)
+                                                    </a>
+                                                    <a
+                                                        href={route('settings.membership.electronic', { invoice: invoice.id, format: 'xml' })}
+                                                        className="inline-flex items-center gap-1 text-[0.8125rem] font-medium text-[var(--accent)] hover:underline"
+                                                    >
+                                                        <DownloadSimpleIcon size={14} /> Electrónica (XML)
+                                                    </a>
+                                                </>
+                                            )}
+                                        </span>
+                                    </TD>
+                                </TR>
+                            ))}
+                        </TBody>
+                    </Table>
+                )}
+            </Card>
+
             {/* 7. Historial */}
             <Card padded={false}>
                 <div className="p-5 pb-3">
@@ -430,7 +523,7 @@ function CardDialog({ onClose }: { onClose: () => void }) {
                     <div className="grid grid-cols-3 gap-3">
                         <Input label="Mes (MM)" inputMode="numeric" autoComplete="cc-exp-month" value={card.month} onChange={(e) => setCard({ ...card, month: e.target.value.replace(/\D/g, '').slice(0, 2) })} required />
                         <Input label="Año (AA)" inputMode="numeric" autoComplete="cc-exp-year" value={card.year} onChange={(e) => setCard({ ...card, year: e.target.value.replace(/\D/g, '').slice(0, 2) })} required />
-                        <Input label="CVC" inputMode="numeric" autoComplete="cc-csc" type="password" value={card.cvc} onChange={(e) => setCard({ ...card, cvc: e.target.value.replace(/\D/g, '').slice(0, 4) })} required />
+                        <Input label="CVC" inputMode="numeric" autoComplete="cc-csc" type="password" reveal={false} value={card.cvc} onChange={(e) => setCard({ ...card, cvc: e.target.value.replace(/\D/g, '').slice(0, 4) })} required />
                     </div>
                     <Input label="Titular (como aparece en la tarjeta)" autoComplete="cc-name" value={card.holder} onChange={(e) => setCard({ ...card, holder: e.target.value.slice(0, 60) })} required />
                     <Input label="Correo del titular" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} error={serverErrors.email} required />
@@ -483,7 +576,11 @@ function PayDialog({ membership: m, onClose }: { membership: MembershipOverview;
             open
             onClose={() => !form.processing && onClose()}
             title="Pagar la membresía"
-            description={m.quote ? `${m.quote.concept} · del ${date(m.quote.starts_at)} al ${date(m.quote.ends_at)}` : undefined}
+            description={
+                m.quote
+                    ? `${m.quote.invoice_number ? `Saldo de la factura ${m.quote.invoice_number} · ` : ''}${m.quote.concept}${m.quote.starts_at && m.quote.ends_at ? ` · del ${date(m.quote.starts_at)} al ${date(m.quote.ends_at)}` : ''}`
+                    : undefined
+            }
             size="sm"
             footer={
                 <>

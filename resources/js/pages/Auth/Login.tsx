@@ -1,6 +1,5 @@
 import { Link, useForm, usePage } from '@inertiajs/react';
-import { EyeIcon, EyeSlashIcon } from '@phosphor-icons/react';
-import { type FormEvent, useState } from 'react';
+import type { FormEvent } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Checkbox } from '@/components/ui/Field';
 import AuthLayout, { AuthInput, AuthStatus } from '@/layouts/AuthLayout';
@@ -20,7 +19,6 @@ interface LoginProps {
 }
 
 export default function Login({ canResetPassword, status }: LoginProps) {
-    const [showPassword, setShowPassword] = useState(false);
     const brandName = usePage<PageProps>().props.brand?.display_name ?? 'La Canasta';
 
     const { data, setData, post, processing, errors, reset } = useForm({
@@ -101,21 +99,11 @@ export default function Login({ canResetPassword, status }: LoginProps) {
                 <div className="relative">
                     <AuthInput
                         label="Contraseña"
-                        type={showPassword ? 'text' : 'password'}
+                        type="password"
                         autoComplete="current-password"
                         value={data.password}
                         onChange={(event) => setData('password', event.target.value)}
                         error={errors.password}
-                        suffix={
-                            <button
-                                type="button"
-                                onClick={() => setShowPassword((visible) => !visible)}
-                                aria-label={showPassword ? 'Ocultar la contraseña' : 'Mostrar la contraseña'}
-                                className="-mr-2 grid size-9 place-items-center rounded-chip text-[var(--muted)] transition-colors hover:bg-[var(--surface-2)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]"
-                            >
-                                {showPassword ? <EyeSlashIcon size={18} /> : <EyeIcon size={18} />}
-                            </button>
-                        }
                     />
                     {/* Junto al campo, que es donde uno se da cuenta de que no la recuerda. Va después del
                         campo en el DOM para que Tab pase del correo a la contraseña. */}

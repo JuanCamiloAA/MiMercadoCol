@@ -4,12 +4,14 @@ namespace App\Http\Middleware;
 
 use App\Helpers\PermissionHelper;
 use App\Models\Company;
+use App\Models\FiscalProfile;
 use App\Models\Store;
 use App\Models\Storefront;
 use App\Models\User;
 use App\Realtime\Topics;
 use App\Services\BrandThemeService;
 use App\Services\CartService;
+use App\Services\Fiscal\FiscalActivation;
 use App\Services\Membership\EntitlementService;
 use App\Services\Membership\MembershipService;
 use App\Services\SettingsService;
@@ -114,6 +116,15 @@ class HandleInertiaRequests extends Middleware
                     ])->values()->all()
                 : [],
             'activeCompanyId' => $activeCompanyId,
+            // Facturacion electronica de la empresa activa: `status` (off, setup, live) y si el plan
+            // la incluye. Las pantallas que suman campos fiscales los muestran con el modulo
+            // distinto de `off`. Nula en el modo consolidado y en la tienda.
+            'einvoicing' => fn () => $user && $activeCompanyId !== null && ! Surface::isStorefront($request)
+                ? [
+                    'status' => FiscalProfile::query()->withoutGlobalScopes()->where('company_id', $activeCompanyId)->value('status') ?? FiscalProfile::STATUS_OFF,
+                    'available' => app(FiscalActivation::class)->planAllows($activeCompanyId),
+                ]
+                : null,
             'isConsolidatedView' => (bool) $user?->isSuperAdmin() && $activeCompanyId === null,
             // La franja de aviso: prueba por vencer, gracia o suspension.
             'membershipNotice' => fn () => $user ? $this->membershipNotice($user, $activeCompanyId) : null,

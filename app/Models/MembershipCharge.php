@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Fiscal\DianCatalog;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -47,9 +48,9 @@ class MembershipCharge extends Model
     public const REFERENCE_PREFIX = 'MEM-';
 
     protected $fillable = [
-        'company_id', 'membership_plan_id', 'billing_cycle_id', 'amount', 'currency', 'concept',
-        'period_starts_at', 'period_ends_at', 'status', 'method', 'reference', 'gateway_transaction_id',
-        'attempts', 'failure_reason', 'charged_at', 'paid_at', 'created_by_user_id',
+        'company_id', 'membership_invoice_id', 'membership_plan_id', 'billing_cycle_id', 'amount', 'currency', 'concept',
+        'period_starts_at', 'period_ends_at', 'status', 'method', 'payment_means', 'reference', 'gateway_transaction_id',
+        'external_reference', 'receipt_path', 'note', 'attempts', 'failure_reason', 'charged_at', 'paid_at', 'created_by_user_id',
     ];
 
     protected function casts(): array
@@ -82,6 +83,17 @@ class MembershipCharge extends Model
     public function createdBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by_user_id');
+    }
+
+    /** La factura que este pago abona. */
+    public function invoice(): BelongsTo
+    {
+        return $this->belongsTo(MembershipInvoice::class, 'membership_invoice_id');
+    }
+
+    public function meansLabel(): ?string
+    {
+        return $this->payment_means ? (DianCatalog::PAYMENT_MEANS[$this->payment_means] ?? $this->payment_means) : null;
     }
 
     public function isFinal(): bool

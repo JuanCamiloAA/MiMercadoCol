@@ -7,6 +7,7 @@ use App\Models\Company;
 use App\Models\Customer;
 use App\Models\CustomerReturn;
 use App\Models\Employee;
+use App\Models\FiscalDocument;
 use App\Models\MembershipPlan;
 use App\Models\Order;
 use App\Models\Product;
@@ -38,6 +39,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Route;
 use Tests\Concerns\BuildsVariants;
 use Tests\Concerns\CreatesCompanyEnvironment;
+use Tests\Concerns\CreatesFiscalSetup;
 use Tests\Concerns\SellsServices;
 use Tests\TestCase;
 
@@ -49,7 +51,7 @@ use Tests\TestCase;
  */
 class RouteSmokeTest extends TestCase
 {
-    use BuildsVariants, CreatesCompanyEnvironment, RefreshDatabase, SellsServices;
+    use BuildsVariants, CreatesCompanyEnvironment, CreatesFiscalSetup, RefreshDatabase, SellsServices;
 
     protected User $admin;
 
@@ -172,6 +174,7 @@ class RouteSmokeTest extends TestCase
             'template' => StorefrontTemplate::class,
             'family' => ProductFamily::class,
             'attribute' => ProductAttribute::class,
+            'document' => FiscalDocument::class,
         ];
 
         // Parametros que van por slug y no por id.
@@ -230,6 +233,11 @@ class RouteSmokeTest extends TestCase
      */
     protected function seedSomethingToLookAt(): void
     {
+        // Facturacion electronica activa con el conector de prueba: la venta y la devolucion de
+        // abajo salen con documento, y la bandeja, el detalle y la configuracion tienen que pintar.
+        $this->goLive();
+        $this->seedMunicipalities();
+
         // Un articulo con subarticulos: su ficha, su edicion y su matriz de compra.
         $this->seedAttributes();
         $this->makeFamily('Camiseta básica', 'Talla', 'Color', [['S', 'Azul', 24900], ['M', 'Negro', 24900]], [], $this->admin);

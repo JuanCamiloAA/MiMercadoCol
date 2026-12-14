@@ -1,10 +1,12 @@
-import { Link } from '@inertiajs/react';
+import { Link, router } from '@inertiajs/react';
 import { ArrowUUpLeftIcon, PrinterIcon } from '@phosphor-icons/react';
+import { useState } from 'react';
 import { Button, ButtonLink } from '@/components/ui/Button';
 import { Card, CardHeader } from '@/components/ui/Card';
 import { Badge, PageHeader } from '@/components/ui/Misc';
 import { Table, TBody, TD, TH, THead, TR } from '@/components/ui/Table';
 import AppLayout from '@/layouts/AppLayout';
+import { DOCUMENT_STATUS_TONE, type FiscalSummary } from '@/lib/einvoicing';
 import { dateTime, money, number } from '@/lib/format';
 import { usePermission } from '@/lib/permissions';
 import type { BadgeTone } from '@/components/ui/Misc';
@@ -87,6 +89,81 @@ interface SalesShowProps {
     openReturns: OpenReturn[];
     canRegisterReturn: boolean;
     canPrint: boolean;
+    /** Nulo con el módulo apagado. Con el módulo encendido, `document` nulo es una venta sin documento. */
+    fiscal: {
+        document: (FiscalSummary & { buyer_name: string | null; can_email: boolean }) | null;
+        notes: FiscalSummary[];
+    } | null;
+}
+
+/**
+ * «Documento electrónico» de la venta: estado, número, CUFE, la nota que lo anula si la hay y
+ * lo que el usuario pueda hacer (ver en la bandeja, descargar, reenviar).
+ */
+function FiscalCard({ fiscal }: { fiscal: NonNullable<SalesShowProps['fiscal']> }) {
+    const { can } = usePermission();
+    const document = fiscal.document;
+    const [sending, setSending] = useState(false);
+
+    return (
+        <Card>
+            <CardHeader
+                title="Documento electrónico"
+                action={document ? <Badge tone={DOCUMENT_STATUS_TONE[document.status] ?? 'neutral'}>{document.status_label}</Badge> : undefined}
+            />
+            {!document ? (
+                <p className="mt-1 text-[0.8125rem] text-[var(--muted)]">Esta venta no tiene documento: se hizo antes de activar la facturación o no tenía valor.</p>
+            ) : (
+                <div className="mt-1 flex flex-col gap-2 text-[0.8125rem]">
+                    <p>
+                        {document.type_label}
+                        {document.full_number && <span className="ml-1 font-mono font-medium">{document.full_number}</span>}
+                    </p>
+                    {document.buyer_name && <p className="text-[var(--muted)]">A nombre de {document.buyer_name}</p>}
+                    {document.cufe && (
+                        <p className="break-all font-mono text-[0.71875rem] text-[var(--muted)]">
+                            {document.document_type === 'invoice' ? 'CUFE' : 'CUDE'} {document.cufe}
+                        </p>
+                    )}
+                    {document.last_error && document.status !== 'accepted' && <p className="text-[var(--danger)]">{document.last_error}</p>}
+                    {fiscal.notes.map((note) => (
+                        <p key={note.id} className="rounded-chip bg-[var(--surface-2)] px-2.5 py-1.5 text-[0.78125rem]">
+                            {note.type_label} <span className="font-mono">{note.full_number ?? 'sin número'}</span> · {note.status_label}
+                        </p>
+                    ))}
+                    <div className="flex flex-wrap gap-2 pt-1">
+                        {can('einvoicing.documents.view') && (
+                            <ButtonLink href={route('einvoicing.documents.show', document.id)} size="sm" variant="secondary">
+                                Ver en la bandeja
+                            </ButtonLink>
+                        )}
+                        {can('einvoicing.documents.download') && document.status === 'accepted' && (
+                            <>
+                                <a href={route('einvoicing.documents.download', [document.id, 'pdf'])} className="text-[0.78125rem] font-medium text-[var(--accent)] hover:underline">
+                                    PDF
+                                </a>
+                                <a href={route('einvoicing.documents.download', [document.id, 'xml'])} className="text-[0.78125rem] font-medium text-[var(--accent)] hover:underline">
+                                    XML
+                                </a>
+                            </>
+                        )}
+                        {can('einvoicing.documents.resend') && document.can_email && (
+                            <Button
+                                size="sm"
+                                variant="ghost"
+                                loading={sending}
+                                onClick={() =>
+                                    router.post(route('einvoicing.documents.resend', document.id), {}, { preserveScroll: true, onStart: () => setSending(true), onFinish: () => setSending(false) })
+                                }
+                            >
+                                Reenviar por correo
+                            </Button>
+                        )}
+                    </div>
+                </div>
+            )}
+        </Card>
+    );
 }
 
 const STATUS_TONES: Record<string, BadgeTone> = {
@@ -122,7 +199,7 @@ function Fact({ label, value }: { label: string; value: string }) {
     );
 }
 
-export default function SalesShow({ sale, refunds, openReturns, canRegisterReturn, canPrint }: SalesShowProps) {
+export default function SalesShow({ sale, refunds, openReturns, canRegisterReturn, canPrint, fiscal }: SalesShowProps) {
     const { can } = usePermission();
 
     return (
@@ -346,6 +423,8 @@ export default function SalesShow({ sale, refunds, openReturns, canRegisterRetur
                             )}
                         </ul>
                     </Card>
+
+                    {fiscal && <FiscalCard fiscal={fiscal} />}
 
                     <Card>
                         <CardHeader title="Quien y donde" />

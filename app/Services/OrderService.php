@@ -53,7 +53,7 @@ class OrderService
      *     customer_id: int, items: list<array{product_id: int, quantity: float, substitution_policy?: string}>,
      *     channel?: string, payment_method?: string, delivery_address: string, delivery_notes?: string|null,
      *     delivery_slot_start?: string|null, delivery_slot_end?: string|null, delivery_fee?: int,
-     *     discount_total?: int
+     *     discount_total?: int, invoice_data?: array<string, mixed>|null
      * }  $data
      */
     public function create(array $data, Store $store, ?User $user = null): Order
@@ -158,6 +158,9 @@ class OrderService
                 'tax_total' => $totals['tax_total'],
                 'total' => $totals['total'] + $deliveryFee - $couponDiscount,
                 'placed_at' => now(),
+                // La foto del adquirente si se pidio factura a su nombre (ya validada por
+                // `OrderInvoiceRequest`). No toca la ficha del cliente: es de este pedido.
+                'invoice_data' => is_array($data['invoice_data'] ?? null) ? $data['invoice_data'] : null,
             ]);
 
             $itemIds = [];
@@ -651,6 +654,9 @@ class OrderService
             'service_changes_authorized' => true,
             // El medio se valido al tomar el pedido: entregarlo de noche no lo vuelve a examinar.
             'skip_payment_availability' => true,
+            // La factura sale a nombre de los datos que se pidieron con el pedido, no de lo que hoy
+            // diga la ficha. Sin ellos, a consumidor final (o al cliente, si fue a credito).
+            'einvoice' => ['requested' => $order->invoice_data !== null, 'buyer' => $order->invoice_data],
         ], $user, $store, null, $this->warehouseOf($order));
 
         $order->sale_id = $sale->id;

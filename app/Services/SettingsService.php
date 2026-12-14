@@ -109,6 +109,13 @@ class SettingsService
         // saldo mientras tanto) y minutos que vive un QR o link de la caja.
         'payments.online_hold_minutes' => 30,
         'payments.pos_link_minutes' => 15,
+
+        // Facturación electrónica: solo cuentan con el módulo en `live` (Facturación electrónica > Reglas).
+        'einvoicing.pos_document' => 'pos',        // 'pos' | 'invoice': qué sale de la caja cuando nadie pide factura
+        'einvoicing.invoice_threshold_uvt' => 0,   // desde cuántas UVT la caja factura; 0 = sin tope
+        'einvoicing.pos_wait_seconds' => 4,        // cuánto espera la caja la respuesta antes de imprimir
+        'einvoicing.email_buyer' => true,          // enviar el documento al correo del adquirente
+        'einvoicing.delivery_code' => 'DOMICILIO', // código de la línea de domicilio (no tiene artículo)
     ];
 
     /** @var array<int, array<string, mixed>> */
@@ -136,7 +143,7 @@ class SettingsService
             // Sin nombre de marca propio, el de la empresa: el de fabrica es el de la primera
             // empresa, y una empresa nueva salia en su panel llamandose «La Canasta».
             if (! array_key_exists('brand.display_name', $stored)) {
-                $name = trim((string) Company::query()->whereKey($companyId)->value('name'));
+                $name = trim((string) Company::withIssuer()->whereKey($companyId)->value('name'));
 
                 if ($name !== '') {
                     $this->cache[$companyId]['brand.display_name'] = mb_substr($name, 0, 40);

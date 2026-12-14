@@ -3,8 +3,11 @@
 namespace App\Http\Requests;
 
 use App\Http\Controllers\Pos\AuthorizationController;
+use App\Models\Customer;
 use App\Models\PaymentMethod;
 use App\Models\SalePayment;
+use App\Services\Fiscal\FiscalActivation;
+use App\Services\Fiscal\FiscalBuyerRules;
 use App\Services\SaleService;
 use App\Support\TenantContext;
 use Illuminate\Foundation\Http\FormRequest;
@@ -56,6 +59,8 @@ class StorePosSaleRequest extends FormRequest
             'payments.*.reference' => ['nullable', 'string', 'max:60'],
             'customer_id' => ['nullable', 'integer', Rule::exists('customers', 'id')->where(fn ($query) => $query->where('company_id', $companyId))],
             'note' => ['nullable', 'string', 'max:160'],
+            // «Factura electronica» en la caja: la venta sale como factura a nombre del cliente.
+            'einvoice_requested' => ['nullable', 'boolean'],
 
             // La caja en la que se esta cobrando. Viaja con la venta porque en el mostrador se
             // puede estar vendiendo en una que abrio otro, y la plata tiene que entrar al
@@ -109,6 +114,11 @@ class StorePosSaleRequest extends FormRequest
             ->filter()
             ->all();
 
+        // `SaleService` lo pasa tal cual a `FiscalDocumentService::forSale`; con el modulo apagado no
+        // hace nada.
+        $data['einvoice'] = ['requested' => $this->boolean('einvoice_requested')];
+        unset($data['einvoice_requested']);
+
         return $data;
     }
 
@@ -127,7 +137,38 @@ class StorePosSaleRequest extends FormRequest
                     $validator->errors()->add("items.{$index}", 'Solo un servicio lleva articulos adentro.');
                 }
             }
+
+            $this->checkInvoiceBuyer($validator);
         });
+    }
+
+    /**
+     * Pedir factura en la caja exige un cliente que se pueda facturar. Con el modulo sin emitir la
+     * marca no significa nada y no se revisa: la caja ni siquiera pinta el interruptor.
+     */
+    protected function checkInvoiceBuyer(Validator $validator): void
+    {
+        $companyId = TenantContext::activeCompanyId();
+
+        if (! $this->boolean('einvoice_requested') || ! $companyId || ! app(FiscalActivation::class)->emits($companyId)) {
+            return;
+        }
+
+        $customer = $this->filled('customer_id')
+            ? Customer::query()->where('company_id', $companyId)->find($this->integer('customer_id'))
+            : null;
+
+        if (! $customer || $customer->isGenericConsumer()) {
+            $validator->errors()->add('customer_id', 'Para la factura electrónica elige el cliente.');
+
+            return;
+        }
+
+        $missing = app(FiscalBuyerRules::class)->missing($customer);
+
+        if ($missing !== []) {
+            $validator->errors()->add('customer_id', 'Al cliente le falta para la factura: '.implode(', ', $missing).'.');
+        }
     }
 
     public function messages(): array

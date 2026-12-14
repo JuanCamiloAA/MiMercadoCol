@@ -57,6 +57,8 @@ class CustomerReturnDocument
             'refund_method' => $return->refund_method ? (SalePayment::METHOD_LABELS[$return->refund_method] ?? $return->refund_method) : null,
             'store_credit_balance' => $return->credited_total > 0 && $return->customer ? $this->credits->available($return->customer) : null,
             'origin' => CustomerReturn::ORIGIN_LABELS[$return->origin] ?? $return->origin,
+            // La nota electronica de la devolucion (la venta en negativo), si la venta tenia documento.
+            'fiscal_note' => $return->refundSale ? $this->receipts->fiscalFor($return->refundSale) : null,
         ];
     }
 

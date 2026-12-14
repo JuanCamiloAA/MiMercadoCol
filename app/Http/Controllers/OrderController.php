@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Fiscal\DianCatalog;
+use App\Http\Requests\Fiscal\OrderInvoiceRequest;
 use App\Models\Customer;
 use App\Models\CustomerReturn;
 use App\Models\Order;
@@ -11,6 +13,8 @@ use App\Models\Product;
 use App\Models\Service;
 use App\Models\Store;
 use App\Models\User;
+use App\Services\Fiscal\FiscalActivation;
+use App\Services\Fiscal\FiscalBuyerRules;
 use App\Services\OrderService;
 use App\Services\Payments\PaymentContext;
 use App\Services\Payments\PaymentMethodAvailability;
@@ -21,6 +25,7 @@ use App\Support\StoreContext;
 use App\Support\TenantContext;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -31,6 +36,8 @@ class OrderController extends Controller
         protected OrderService $orders,
         protected StorefrontConfig $config,
         protected PaymentMethodAvailability $paymentAvailability,
+        protected FiscalActivation $fiscalActivation,
+        protected FiscalBuyerRules $fiscalBuyers,
     ) {}
 
     public function index(Request $request): Response
@@ -132,6 +139,13 @@ class OrderController extends Controller
                 'delivered_at' => $order->delivered_at?->toIso8601String(),
                 'cancel_reason' => $order->cancel_reason,
                 'store' => $order->store?->name,
+                // A nombre de quien sale la factura electronica, si se pidio con el pedido.
+                'invoice' => $order->invoice_data ? [
+                    'name' => $order->invoice_data['name'] ?? null,
+                    'document' => trim(($order->invoice_data['document_type'] ?? '').' '.($order->invoice_data['document_number'] ?? '')
+                        .(! empty($order->invoice_data['check_digit']) ? '-'.$order->invoice_data['check_digit'] : '')),
+                    'email' => $order->invoice_data['email'] ?? null,
+                ] : null,
                 'sale' => $order->sale ? ['id' => $order->sale->id, 'number' => $order->sale->number, 'total' => $order->sale->total] : null,
                 'customer' => [
                     'id' => $order->customer->id,
@@ -203,6 +217,8 @@ class OrderController extends Controller
         $companyId = TenantContext::requireCompanyId();
         $storeId = StoreContext::requireStoreId();
         $store = Store::query()->find($storeId);
+        // Con la empresa emitiendo, cada cliente trae sus datos de facturacion para prellenar.
+        $emits = $this->fiscalActivation->emits($companyId);
 
         return Inertia::render('Orders/Form', [
             'customers' => Customer::query()
@@ -216,8 +232,14 @@ class OrderController extends Controller
                     'label' => "{$customer->name} · {$customer->document_number}",
                     'address' => trim(($customer->address ?? '').' '.($customer->neighborhood ?? '')),
                     'notes' => $customer->delivery_notes,
+                    'fiscal' => $emits && ! $customer->isGenericConsumer() ? $this->fiscalBuyers->dataFrom($customer) : null,
                 ])
                 ->values(),
+            // La opcion «Factura electrónica»: solo si la empresa emite de verdad.
+            'einvoice' => $emits ? [
+                'document_types' => Customer::documentTypeOptions(),
+                ...Arr::only(DianCatalog::forScreens(), ['person_types', 'responsibilities']),
+            ] : null,
             'products' => Product::query()
                 ->where('company_id', $companyId)
                 ->where('is_active', true)
@@ -265,7 +287,8 @@ class OrderController extends Controller
             ->values();
     }
 
-    public function store(Request $request): RedirectResponse
+    /** La casilla de la factura y sus datos los valida `OrderInvoiceRequest`; lo demas, aqui. */
+    public function store(OrderInvoiceRequest $request): RedirectResponse
     {
         $companyId = TenantContext::requireCompanyId();
         $storeId = StoreContext::requireStoreId();
@@ -296,7 +319,10 @@ class OrderController extends Controller
 
         $store = Store::query()->findOrFail($storeId);
 
-        $order = $this->orders->create(array_merge($validated, ['channel' => Order::CHANNEL_COUNTER]), $store, $request->user());
+        $order = $this->orders->create(array_merge($validated, [
+            'channel' => Order::CHANNEL_COUNTER,
+            'invoice_data' => $request->invoiceData(),
+        ]), $store, $request->user());
 
         return redirect()->route('orders.show', $order)->with('success', "El pedido #{$order->number} quedo creado.");
     }

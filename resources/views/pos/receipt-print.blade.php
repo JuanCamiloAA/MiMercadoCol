@@ -83,7 +83,8 @@
         <img class="logo" src="{{ $logo }}" alt="">
     @endif
     <div class="bold big">{{ $headline }}</div>
-    {{-- Razon social y NIT salen siempre: el tiquete puede ser documento equivalente. --}}
+    {{-- Razon social y NIT salen siempre. Con facturacion electronica el documento es el electronico
+         y este tiquete es su representacion impresa (`$fiscal`). --}}
     <div>{{ $company?->legal_name }}</div>
     <div class="small">NIT {{ $company?->tax_id }}</div>
     <div class="small">{{ $sale->store?->name }}{{ in_array('store_address', $fields, true) && $sale->store?->address ? ' · '.$sale->store->address : '' }}</div>
@@ -94,6 +95,19 @@
         <div class="small">{{ $line }}</div>
     @endforeach
 </div>
+
+@if ($fiscal)
+    <hr>
+    <div class="center">
+        <div class="bold">{{ $fiscal['title'] }}</div>
+        @if ($fiscal['number'])
+            <div class="bold big">{{ $fiscal['number'] }}</div>
+        @endif
+        @if ($fiscal['test'])
+            <div class="small bold">Documento de prueba, sin validez fiscal</div>
+        @endif
+    </div>
+@endif
 
 <hr>
 
@@ -106,7 +120,11 @@
     @if (in_array('seller', $fields, true) && $sale->seller && $sale->seller->full_name !== $sale->user?->full_name)
         <tr><td>Vendedor</td><td class="right">{{ $sale->seller->full_name }}</td></tr>
     @endif
-    @if (in_array('customer', $fields, true) && $sale->customer)
+    @if ($fiscal && $fiscal['buyer'])
+        {{-- El adquirente de la factura sale siempre: es parte del documento. --}}
+        <tr><td>Adquirente</td><td class="right">{{ $fiscal['buyer']['name'] }}</td></tr>
+        <tr><td>Documento</td><td class="right">{{ $fiscal['buyer']['document'] }}</td></tr>
+    @elseif (in_array('customer', $fields, true) && $sale->customer)
         <tr><td>Cliente</td><td class="right">{{ $sale->customer->name }}</td></tr>
         <tr><td>Documento</td><td class="right">{{ $sale->customer->document_number }}</td></tr>
     @endif
@@ -138,7 +156,17 @@
 
 <table>
     <tr><td>Base</td><td class="right">{{ number_format($sale->subtotal, 0, ',', '.') }}</td></tr>
-    <tr><td>IVA</td><td class="right">{{ number_format($sale->tax_total, 0, ',', '.') }}</td></tr>
+    @if ($fiscal && $fiscal['taxes'] !== [])
+        {{-- El IVA por tarifa, como va en el documento electronico. --}}
+        @foreach ($fiscal['taxes'] as $tax)
+            <tr>
+                <td>{{ $tax['label'] }} <span class="small">sobre {{ number_format($tax['base'], 0, ',', '.') }}</span></td>
+                <td class="right">{{ number_format($tax['amount'], 0, ',', '.') }}</td>
+            </tr>
+        @endforeach
+    @else
+        <tr><td>IVA</td><td class="right">{{ number_format($sale->tax_total, 0, ',', '.') }}</td></tr>
+    @endif
     @if ($sale->discount_total > 0)
         <tr><td>Descuento</td><td class="right">− {{ number_format($sale->discount_total, 0, ',', '.') }}</td></tr>
     @endif
@@ -166,6 +194,12 @@
         <tr><td>Recibido en efectivo</td><td class="right">{{ number_format($cash->amount, 0, ',', '.') }}</td></tr>
         <tr><td class="bold">Cambio</td><td class="right bold">{{ number_format($cash->change_amount, 0, ',', '.') }}</td></tr>
     @endif
+    @if ($fiscal && $fiscal['payment_form'])
+        <tr><td>Forma de pago</td><td class="right">{{ $fiscal['payment_form'] }}</td></tr>
+    @endif
+    @if ($fiscal && $fiscal['payment_means'] !== [])
+        <tr><td colspan="2" class="small">Medios: {{ implode(', ', $fiscal['payment_means']) }}</td></tr>
+    @endif
 </table>
 
 @if ($sale->due_total > 0)
@@ -174,6 +208,27 @@
         <tr><td class="bold">Queda a crédito</td><td class="right bold">{{ number_format($sale->due_total, 0, ',', '.') }}</td></tr>
         <tr><td>Vence</td><td class="right">{{ $sale->due_date?->format('d/m/Y') }}</td></tr>
     </table>
+@endif
+
+@if ($fiscal)
+    <hr>
+    <div class="center small">
+        @if ($fiscal['accepted'] && $fiscal['code'])
+            <div class="bold">{{ $fiscal['code_label'] }}</div>
+            <div style="word-break: break-all;">{{ $fiscal['code'] }}</div>
+            @if ($fiscal['qr'])
+                <img class="code code-qr" src="{{ $fiscal['qr'] }}" alt="{{ $fiscal['code_label'] }}">
+            @endif
+        @else
+            <div class="bold">Documento electrónico en proceso</div>
+        @endif
+        @if ($fiscal['resolution'])
+            <div style="margin-top:4px">{{ $fiscal['resolution'] }}</div>
+        @endif
+        @if ($fiscal['software'])
+            <div>{{ $fiscal['software'] }}</div>
+        @endif
+    </div>
 @endif
 
 <hr>

@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Customer;
 use App\Models\StoreCreditMovement;
+use App\Services\Fiscal\FiscalBuyerRules;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
 
@@ -16,7 +17,10 @@ use Illuminate\Support\Collection;
  */
 class PosCustomerPresenter
 {
-    public function __construct(protected CreditService $credit) {}
+    public function __construct(
+        protected CreditService $credit,
+        protected FiscalBuyerRules $buyers,
+    ) {}
 
     /**
      * @param  Collection<int, Customer>  $customers
@@ -53,6 +57,13 @@ class PosCustomerPresenter
             'balance' => $customer->currentBalance(),
             'available_credit' => $this->credit->availableCredit($customer),
             'store_credit' => (int) ($storeCredit[$customer->id] ?? 0),
+            // Para la factura electronica: si se le puede facturar ya y, si no, que le falta. El
+            // dialogo «Datos de facturación» se prellena con `fiscal` y pide solo lo que falta.
+            'is_generic' => $customer->isGenericConsumer(),
+            'fiscal_ready' => $this->buyers->isReady($customer),
+            'fiscal_missing' => $this->buyers->missing($customer),
+            'fiscal_missing_keys' => $this->buyers->missingKeys($customer),
+            'fiscal' => $customer->isGenericConsumer() ? null : $this->buyers->dataFrom($customer),
         ]]);
     }
 }

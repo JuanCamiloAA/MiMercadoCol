@@ -2,6 +2,7 @@
 
 namespace App\Imports;
 
+use App\Fiscal\VatTreatment;
 use App\Models\Category;
 use App\Models\Product;
 use App\Models\Service;
@@ -53,7 +54,7 @@ class ServiceImport extends MasterImport
             'categoria' => 'Opcional: nombre exacto de la categoría',
             'precio' => 'Precio al público con IVA, en pesos enteros',
             'precio_en_linea' => 'Opcional: precio en la tienda en línea',
-            'iva' => implode(' / ', array_map('strval', Product::TAX_RATES)),
+            'iva' => '19 / 5 / 0 / exento / excluido',
             'modo_precio' => 'cerrado (los artículos van incluidos) / detallado (cada artículo se cobra aparte)',
             'precio_variable' => 'si / no: el precio se digita en la caja',
             'costo' => 'Opcional: costo propio del servicio (mano de obra)',
@@ -123,10 +124,11 @@ class ServiceImport extends MasterImport
             }
         }
 
-        $tax = (float) str_replace(',', '.', (string) ($this->text($row, 'iva') ?? '0'));
+        $vat = VatTreatment::fromImport($this->text($row, 'iva') ?? '0');
+        $tax = $vat !== null ? (float) $vat['rate'] : -1.0;
 
         if (! in_array($tax, array_map('floatval', Product::TAX_RATES), true)) {
-            throw new \RuntimeException('el IVA solo admite '.implode(', ', array_map('strval', Product::TAX_RATES)));
+            throw new \RuntimeException('el IVA solo admite '.implode(', ', array_map('strval', Product::TAX_RATES)).', exento o excluido');
         }
 
         $openPrice = $this->boolean($row, 'precio_variable', false);
@@ -149,6 +151,7 @@ class ServiceImport extends MasterImport
             'online_price' => $openPrice || $online === null ? null : $this->integer($row, 'precio_en_linea'),
             'cost' => max(0, $this->integer($row, 'costo')),
             'tax_rate' => $tax,
+            'vat_treatment' => VatTreatment::normalize($tax, $vat['treatment'] ?? null),
             'pricing_mode' => $itemized && $this->components !== [] ? Service::PRICING_ITEMIZED : Service::PRICING_BUNDLED,
             'open_price' => $openPrice,
             'is_active' => $this->boolean($row, 'activo', true),

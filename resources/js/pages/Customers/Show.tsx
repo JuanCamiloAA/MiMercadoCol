@@ -1,13 +1,14 @@
-import { Link } from '@inertiajs/react';
-import { ArrowLeftIcon, CreditCardIcon } from '@phosphor-icons/react';
 import { ButtonLink } from '@/components/ui/Button';
 import { Card, CardHeader, StatCard } from '@/components/ui/Card';
+import type { BadgeTone } from '@/components/ui/Misc';
 import { Badge, PageHeader } from '@/components/ui/Misc';
 import { Table, TBody, TD, TH, THead, TR } from '@/components/ui/Table';
 import AppLayout from '@/layouts/AppLayout';
+import { useEInvoicing } from '@/lib/einvoicing';
 import { date, dateTime, money } from '@/lib/format';
 import { usePermission } from '@/lib/permissions';
-import type { BadgeTone } from '@/components/ui/Misc';
+import { Link } from '@inertiajs/react';
+import { ArrowLeftIcon, CreditCardIcon } from '@phosphor-icons/react';
 
 interface CustomerShowProps {
     customer: {
@@ -31,7 +32,20 @@ interface CustomerShowProps {
         balance: number;
         overdue_balance: number;
         available_credit: number;
+        is_generic: boolean;
+        check_digit: string | null;
+        person_type: string | null;
+        first_names: string | null;
+        last_names: string | null;
+        vat_responsible: boolean | null;
+        responsibilities: string[];
+        municipality_code: string | null;
+        municipality_label: string | null;
+        postal_code: string | null;
+        invoice_email: string | null;
     };
+    personTypes: { value: string; label: string }[];
+    fiscalMissing: string[];
     sales: {
         id: number;
         number: string;
@@ -66,8 +80,11 @@ const SALE_TONES: Record<string, BadgeTone> = {
     refunded: 'neutral',
 };
 
-export default function CustomerShow({ customer, sales, orders, storeCredit, returns }: CustomerShowProps) {
+export default function CustomerShow({ customer, personTypes, fiscalMissing, sales, orders, storeCredit, returns }: CustomerShowProps) {
     const { can } = usePermission();
+    const einvoicing = useEInvoicing();
+    const personType = personTypes.find((option) => option.value === customer.person_type)?.label ?? null;
+    const fullName = [customer.first_names, customer.last_names].filter(Boolean).join(' ');
 
     return (
         <AppLayout title={customer.name}>
@@ -103,32 +120,76 @@ export default function CustomerShow({ customer, sales, orders, storeCredit, ret
             )}
 
             <div className="grid gap-4 lg:grid-cols-[320px_1fr]">
-                <Card>
-                    <CardHeader title="Datos del cliente" />
-                    <dl className="flex flex-col gap-2.5 text-[0.8125rem]">
-                        <Row label="Razón social" value={customer.business_name} />
-                        <Row label="Teléfono" value={customer.phone} mono />
-                        <Row label="Correo" value={customer.email} />
-                        <Row label="Dirección" value={customer.address} />
-                        <Row label="Barrio" value={customer.neighborhood} />
-                        <Row label="Plazo de crédito" value={customer.credit_enabled ? `${customer.credit_term_days} dias` : 'Sin credito'} />
-                    </dl>
+                <div className="flex flex-col gap-4">
+                    <Card>
+                        <CardHeader title="Datos del cliente" />
+                        <dl className="flex flex-col gap-2.5 text-[0.8125rem]">
+                            <Row label="Razón social" value={customer.business_name} />
+                            <Row label="Teléfono" value={customer.phone} mono />
+                            <Row label="Correo" value={customer.email} />
+                            <Row label="Dirección" value={customer.address} />
+                            <Row label="Barrio" value={customer.neighborhood} />
+                            <Row label="Plazo de crédito" value={customer.credit_enabled ? `${customer.credit_term_days} dias` : 'Sin credito'} />
+                        </dl>
 
-                    {customer.delivery_notes && (
-                        <p className="mt-3 rounded-control bg-[var(--surface-2)] px-3 py-2 text-[0.78125rem] text-[var(--muted)]">{customer.delivery_notes}</p>
+                        {customer.delivery_notes && (
+                            <p className="rounded-control mt-3 bg-[var(--surface-2)] px-3 py-2 text-[0.78125rem] text-[var(--muted)]">
+                                {customer.delivery_notes}
+                            </p>
+                        )}
+
+                        <div className="mt-4 flex flex-wrap gap-1.5 border-t border-[var(--line)] pt-4">
+                            {customer.is_active ? <Badge tone="accent">Activo</Badge> : <Badge tone="neutral">Inactivo</Badge>}
+                            {customer.credit_enabled && <Badge tone="info">Con crédito</Badge>}
+                            {customer.credit_blocked && <Badge tone="danger">Crédito bloqueado</Badge>}
+                            {customer.is_online_user && <Badge tone="neutral">Tienda en línea</Badge>}
+                        </div>
+
+                        {customer.credit_blocked && customer.blocked_reason && (
+                            <p className="rounded-control mt-3 bg-[var(--danger-soft)] px-3 py-2 text-[0.78125rem] text-[var(--danger)]">
+                                {customer.blocked_reason}
+                            </p>
+                        )}
+                    </Card>
+
+                    {einvoicing.visible && !customer.is_generic && (
+                        <Card>
+                            <CardHeader
+                                title="Datos de facturación"
+                                action={
+                                    fiscalMissing.length === 0 ? (
+                                        <Badge tone="accent">Lista para facturar</Badge>
+                                    ) : (
+                                        <Badge tone="warn">Incompleta</Badge>
+                                    )
+                                }
+                            />
+                            <dl className="flex flex-col gap-2.5 text-[0.8125rem]">
+                                <Row label="Tipo de persona" value={personType} />
+                                {customer.document_type === 'NIT' && <Row label="DV" value={customer.check_digit} mono />}
+                                {customer.person_type === 'natural' && <Row label="Nombres y apellidos" value={fullName || null} />}
+                                <Row label="Municipio" value={customer.municipality_label} />
+                                <Row label="Código postal" value={customer.postal_code} mono />
+                                <Row
+                                    label="Responsable de IVA"
+                                    value={customer.vat_responsible === null ? null : customer.vat_responsible ? 'Sí' : 'No'}
+                                />
+                                <Row
+                                    label="Responsabilidades"
+                                    value={customer.responsibilities.length > 0 ? customer.responsibilities.join(', ') : null}
+                                    mono
+                                />
+                                <Row label="Correo para la factura" value={customer.invoice_email ?? customer.email} />
+                            </dl>
+                            {fiscalMissing.length > 0 && (
+                                <p className="rounded-control mt-3 bg-[var(--surface-2)] px-3 py-2 text-[0.78125rem] text-[var(--muted)]">
+                                    Para facturarle a su nombre falta: {fiscalMissing.join(', ').toLowerCase()}.
+                                    {can('customers.index.edit') && ' Complétalo en Editar, desde el listado.'}
+                                </p>
+                            )}
+                        </Card>
                     )}
-
-                    <div className="mt-4 flex flex-wrap gap-1.5 border-t border-[var(--line)] pt-4">
-                        {customer.is_active ? <Badge tone="accent">Activo</Badge> : <Badge tone="neutral">Inactivo</Badge>}
-                        {customer.credit_enabled && <Badge tone="info">Con crédito</Badge>}
-                        {customer.credit_blocked && <Badge tone="danger">Crédito bloqueado</Badge>}
-                        {customer.is_online_user && <Badge tone="neutral">Tienda en línea</Badge>}
-                    </div>
-
-                    {customer.credit_blocked && customer.blocked_reason && (
-                        <p className="mt-3 rounded-control bg-[var(--danger-soft)] px-3 py-2 text-[0.78125rem] text-[var(--danger)]">{customer.blocked_reason}</p>
-                    )}
-                </Card>
+                </div>
 
                 <div className="flex flex-col gap-4">
                     <Card padded={false}>
@@ -158,10 +219,10 @@ export default function CustomerShow({ customer, sales, orders, storeCredit, ret
                                     <TR key={sale.id}>
                                         <TD className="font-mono text-[0.8125rem]">{sale.number}</TD>
                                         <TD className="text-[0.78125rem] text-[var(--muted)]">{dateTime(sale.sold_at)}</TD>
-                                        <TD align="right" className="font-mono text-[0.8125rem] tabular">
+                                        <TD align="right" className="tabular font-mono text-[0.8125rem]">
                                             {money(sale.total)}
                                         </TD>
-                                        <TD align="right" className="font-mono text-[0.8125rem] tabular">
+                                        <TD align="right" className="tabular font-mono text-[0.8125rem]">
                                             {sale.due_total > 0 ? <span className="text-[var(--warn)]">{money(sale.due_total)}</span> : '—'}
                                         </TD>
                                         <TD className="text-[0.78125rem] text-[var(--muted)]">{sale.due_date ? date(sale.due_date) : '—'}</TD>
@@ -199,7 +260,10 @@ export default function CustomerShow({ customer, sales, orders, storeCredit, ret
                                     <TR key={order.id}>
                                         <TD>
                                             {can('orders.show.view') ? (
-                                                <Link href={route('orders.show', order.id)} className="font-mono text-[0.8125rem] hover:text-[var(--accent)]">
+                                                <Link
+                                                    href={route('orders.show', order.id)}
+                                                    className="font-mono text-[0.8125rem] hover:text-[var(--accent)]"
+                                                >
                                                     #{order.number}
                                                 </Link>
                                             ) : (
@@ -207,7 +271,7 @@ export default function CustomerShow({ customer, sales, orders, storeCredit, ret
                                             )}
                                         </TD>
                                         <TD className="text-[0.78125rem] text-[var(--muted)]">{dateTime(order.placed_at)}</TD>
-                                        <TD align="right" className="font-mono text-[0.8125rem] tabular">
+                                        <TD align="right" className="tabular font-mono text-[0.8125rem]">
                                             {money(order.total)}
                                         </TD>
                                         <TD align="center">
@@ -223,7 +287,11 @@ export default function CustomerShow({ customer, sales, orders, storeCredit, ret
                         <CardHeader
                             title="Saldo a favor"
                             description="Lo que se le abonó por devoluciones. Se usa como medio de pago en caja y en la tienda en línea."
-                            action={<span className="font-mono text-[1.25rem] font-semibold text-[var(--accent)] tabular">{money(storeCredit.available)}</span>}
+                            action={
+                                <span className="tabular font-mono text-[1.25rem] font-semibold text-[var(--accent)]">
+                                    {money(storeCredit.available)}
+                                </span>
+                            }
                         />
                         {storeCredit.next_expiry && (
                             <p className="mb-2 text-[0.78125rem] text-[var(--muted)]">
@@ -241,7 +309,10 @@ export default function CustomerShow({ customer, sales, orders, storeCredit, ret
                                                 {movement.type_label}
                                                 {movement.return &&
                                                     (can('sales.returns.view') ? (
-                                                        <Link href={route('customer_returns.show', movement.return.id)} className="ml-1.5 font-mono text-[var(--accent)] hover:underline">
+                                                        <Link
+                                                            href={route('customer_returns.show', movement.return.id)}
+                                                            className="ml-1.5 font-mono text-[var(--accent)] hover:underline"
+                                                        >
                                                             {movement.return.number}
                                                         </Link>
                                                     ) : (
@@ -254,7 +325,9 @@ export default function CustomerShow({ customer, sales, orders, storeCredit, ret
                                                 {movement.expires_at ? ` · vence ${date(movement.expires_at)}` : ''}
                                             </p>
                                         </div>
-                                        <span className={`shrink-0 font-mono tabular ${movement.amount < 0 ? 'text-[var(--danger)]' : 'text-[var(--accent)]'}`}>
+                                        <span
+                                            className={`tabular shrink-0 font-mono ${movement.amount < 0 ? 'text-[var(--danger)]' : 'text-[var(--accent)]'}`}
+                                        >
                                             {movement.amount > 0 ? '+' : '−'} {money(Math.abs(movement.amount))}
                                         </span>
                                     </li>
@@ -283,7 +356,10 @@ export default function CustomerShow({ customer, sales, orders, storeCredit, ret
                                         <TR key={row.id}>
                                             <TD>
                                                 {can('sales.returns.view') ? (
-                                                    <Link href={route('customer_returns.show', row.id)} className="font-mono text-[0.8125rem] hover:text-[var(--accent)]">
+                                                    <Link
+                                                        href={route('customer_returns.show', row.id)}
+                                                        className="font-mono text-[0.8125rem] hover:text-[var(--accent)]"
+                                                    >
                                                         {row.number}
                                                     </Link>
                                                 ) : (
@@ -292,7 +368,7 @@ export default function CustomerShow({ customer, sales, orders, storeCredit, ret
                                             </TD>
                                             <TD className="text-[0.78125rem] text-[var(--muted)]">{dateTime(row.created_at)}</TD>
                                             <TD className="text-[0.78125rem]">{row.resolution_label ?? '—'}</TD>
-                                            <TD align="right" className="font-mono text-[0.8125rem] tabular">
+                                            <TD align="right" className="tabular font-mono text-[0.8125rem]">
                                                 {money(row.total)}
                                             </TD>
                                             <TD align="center">
@@ -314,7 +390,7 @@ function Row({ label, value, mono }: { label: string; value: string | null | und
     return (
         <div className="flex items-start justify-between gap-3">
             <dt className="shrink-0 text-[var(--muted)]">{label}</dt>
-            <dd className={`text-right ${mono ? 'font-mono text-[0.78125rem] tabular' : ''}`}>{value || '—'}</dd>
+            <dd className={`text-right ${mono ? 'tabular font-mono text-[0.78125rem]' : ''}`}>{value || '—'}</dd>
         </div>
     );
 }

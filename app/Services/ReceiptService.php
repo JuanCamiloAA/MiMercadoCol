@@ -3,7 +3,10 @@
 namespace App\Services;
 
 use App\Models\Company;
+use App\Models\FiscalDocument;
 use App\Models\Sale;
+use App\Services\Fiscal\FiscalDocumentService;
+use App\Services\Fiscal\FiscalPresenter;
 use App\Settings\SettingsSchema;
 use App\Support\Uploads;
 use chillerlan\QRCode\Common\EccLevel;
@@ -28,8 +31,9 @@ class ReceiptService
     /**
      * Ajustes efectivos del tiquete de una sede, ya normalizados.
      *
-     * NIT, base e IVA no estan aqui: salen siempre, porque el tiquete puede ser documento
-     * equivalente y no son opcionales.
+     * NIT, base e IVA no estan aqui: salen siempre y no son opcionales. Con la facturacion
+     * electronica encendida, el documento es el electronico y el tiquete es su representacion
+     * impresa (`fiscal` en `viewData`).
      *
      * @return array{paper_width: int, font_px: int, font_size: string, show_logo: bool, header: list<string>, fields: list<string>, code: string, footer: string, copies: int, auto_print: bool}
      */
@@ -182,6 +186,27 @@ class ReceiptService
             'footer' => $receipt['footer'],
             'logo' => $receipt['show_logo'] ? $this->logoFor((int) $sale->company_id, $forPdf) : null,
             'code' => $receipt['code'] !== 'none' ? $this->codeDataUri($receipt['code'], (string) $sale->number) : null,
+            'fiscal' => $this->fiscalFor($sale),
         ];
+    }
+
+    /**
+     * El documento electronico de la venta para el tiquete; nulo si no tiene (modulo apagado,
+     * venta de antes o venta en cero), y entonces el tiquete sale igual que siempre.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function fiscalFor(Sale $sale): ?array
+    {
+        $document = app(FiscalDocumentService::class)->documentFor($sale)
+            // Una devolucion (venta en negativo) imprime su nota.
+            ?? FiscalDocument::query()->withoutGlobalScopes()
+                ->where('sale_id', $sale->id)
+                ->whereIn('document_type', [FiscalDocument::TYPE_CREDIT_NOTE, FiscalDocument::TYPE_POS_ADJUSTMENT])
+                ->where('is_test', false)
+                ->latest('id')
+                ->first();
+
+        return $document ? app(FiscalPresenter::class)->receipt($document) : null;
     }
 }

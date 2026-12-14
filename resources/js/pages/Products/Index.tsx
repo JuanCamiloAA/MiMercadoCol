@@ -54,13 +54,14 @@ interface ProductRow {
 
 interface ProductsIndexProps {
     products: Paginated<ProductRow>;
-    filters: { search: string; category: string; supplier: string; status: string; stock: string; type: string; ungroup: string };
+    filters: { search: string; category: string; supplier: string; status: string; stock: string; type: string; vat: string; ungroup: string };
     categories: { value: number; label: string }[];
     suppliers: { value: number; label: string }[];
     canViewCost: boolean;
+    vatFilters: { value: string; label: string }[];
 }
 
-export default function ProductsIndex({ products, filters: initialFilters, categories, suppliers, canViewCost }: ProductsIndexProps) {
+export default function ProductsIndex({ products, filters: initialFilters, categories, suppliers, canViewCost, vatFilters }: ProductsIndexProps) {
     const { can } = usePermission();
     const { filters, update, reset, hasActive } = useFilters('products.index', initialFilters);
     const [selected, setSelected] = useState<number[]>([]);
@@ -337,6 +338,9 @@ export default function ProductsIndex({ products, filters: initialFilters, categ
                             value={filters.type}
                             onChange={(event) => update('type', event.target.value)}
                         />
+                    </div>
+                    <div className="w-64">
+                        <Select options={vatFilters} placeholder="Cualquier IVA" value={filters.vat} onChange={(event) => update('vat', event.target.value)} />
                     </div>
                     <Checkbox
                         label="Agrupar subartículos"

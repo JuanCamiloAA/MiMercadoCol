@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Fiscal\VatTreatment;
 use App\Http\Requests\ProductFamilies\ConvertProductToFamilyRequest;
 use App\Http\Requests\ProductFamilies\GroupProductsRequest;
 use App\Http\Requests\ProductFamilies\ProductFamilyRequest;
@@ -277,6 +278,7 @@ class ProductFamilyController extends Controller
                 'brand' => $source?->brand,
                 'supplier_id' => $source?->supplier_id,
                 'tax_rate' => $source ? (float) $source->tax_rate : 19,
+                'vat_treatment' => $source ? VatTreatment::normalize($source->tax_rate, $source->vat_treatment) : VatTreatment::TAXED,
                 'general_description' => $source?->general_description,
                 'description' => $source?->description,
                 'attribute_1_id' => $family?->attribute_1_id,
@@ -326,7 +328,7 @@ class ProductFamilyController extends Controller
                 ->get()->map(fn (Store $store) => ['value' => $store->id, 'label' => $store->name])->values(),
             'units' => collect(Product::UNIT_LABELS)->map(fn ($label, $value) => ['value' => $value, 'label' => $label])->values(),
             'contentUnits' => collect(Product::CONTENT_UNITS)->map(fn ($label, $value) => ['value' => $value, 'label' => $label])->values(),
-            'taxRates' => collect(Product::TAX_LABELS)->map(fn ($label, $value) => ['value' => $value, 'label' => $label])->values(),
+            'vatOptions' => VatTreatment::selectOptions(),
             'canManageAttributes' => $request->user()->can('products.attributes.manage'),
             'canViewCost' => $canViewCost,
             'canEditPrice' => $request->user()->can('products.show.edit_price'),

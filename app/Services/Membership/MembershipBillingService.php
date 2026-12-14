@@ -2,18 +2,25 @@
 
 namespace App\Services\Membership;
 
+use App\Models\BillingCycle;
 use App\Models\Company;
 use App\Models\CompanyMembershipEvent;
 use App\Models\CompanyPaymentMethod;
 use App\Models\MembershipCharge;
+use App\Models\MembershipInvoice;
+use App\Models\MembershipPlan;
 use App\Models\User;
 use App\Services\Payments\PaymentGatewayResolver;
 use App\Services\Payments\WompiService;
+use App\Support\Money;
+use App\Support\Uploads;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
+use Throwable;
 
 /**
  * Cobrar la membresia: con la tarjeta guardada, por el checkout de la pasarela o a mano.
@@ -236,7 +243,7 @@ class MembershipBillingService
         }
 
         match ($status) {
-            WompiService::STATUS_APPROVED => $this->membership->approveCharge($charge, $transactionId),
+            WompiService::STATUS_APPROVED => $this->membership->approveCharge($charge, $transactionId, self::meansFor($transaction)),
             WompiService::STATUS_DECLINED => $this->membership->failCharge($charge, MembershipCharge::STATUS_DECLINED, $this->reason($transaction, 'La entidad rechazó el pago.'), $transactionId),
             WompiService::STATUS_VOIDED => $this->membership->failCharge($charge, MembershipCharge::STATUS_VOIDED, 'El pago fue anulado.', $transactionId),
             WompiService::STATUS_ERROR => $this->membership->failCharge($charge, MembershipCharge::STATUS_ERROR, $this->reason($transaction, 'La pasarela reportó un error.'), $transactionId),
@@ -285,7 +292,8 @@ class MembershipBillingService
     }
 
     /**
-     * Un pago recibido por fuera (transferencia, efectivo) que registra el super usuario.
+     * Un pago recibido por fuera al precio del proximo periodo (o el saldo de la factura por pagar),
+     * sin mas datos. Lo de la pantalla va por `recordPayment`.
      */
     public function recordManual(Company $company, User $user, string $note): MembershipCharge
     {
@@ -295,8 +303,126 @@ class MembershipBillingService
         return $charge->refresh();
     }
 
+    /**
+     * «Registrar pago» del super usuario: plata que entro por fuera (transferencia, consignacion,
+     * efectivo, datafono). Con `invoice_id` abona esa factura (puede ser un abono parcial); sin,
+     * factura el plan y el ciclo elegidos por el valor recibido, y si el valor no es el precio del
+     * plan pide el motivo. El soporte se guarda en el disco privado.
+     *
+     * @param  array{invoice_id?: ?int, plan_id?: ?int, cycle_id?: ?int, amount: int, price_reason?: ?string, means: string, reference?: ?string, paid_on: string, note?: ?string}  $data
+     */
+    public function recordPayment(Company $company, array $data, ?UploadedFile $receipt, User $user): MembershipCharge
+    {
+        $invoices = app(MembershipInvoiceService::class);
+        $path = $receipt ? Uploads::privateDisk()->putFile('membership/payments/'.$company->id, $receipt) : null;
+        $amount = (int) $data['amount'];
+
+        try {
+            $charge = DB::transaction(function () use ($company, $data, $user, $invoices, $path, $amount) {
+                Company::query()->lockForUpdate()->findOrFail($company->id);
+
+                if ($amount <= 0) {
+                    throw ValidationException::withMessages(['amount' => 'El pago tiene que ser mayor que cero.']);
+                }
+
+                if (! empty($data['invoice_id'])) {
+                    /** @var MembershipInvoice $invoice */
+                    $invoice = MembershipInvoice::query()->where('company_id', $company->id)->lockForUpdate()->findOrFail($data['invoice_id']);
+
+                    if (! $invoice->isOpen()) {
+                        throw ValidationException::withMessages(['invoice_id' => "La factura {$invoice->number} no tiene saldo por pagar."]);
+                    }
+
+                    if ($amount > $invoice->balance()) {
+                        throw ValidationException::withMessages(['amount' => 'El pago pasa del saldo de la factura ('.Money::format($invoice->balance()).').']);
+                    }
+                } else {
+                    $invoices->assertNoOpenInvoice($company);
+                    $plan = MembershipPlan::query()->findOrFail($data['plan_id'] ?? 0);
+                    $cycle = BillingCycle::query()->findOrFail($data['cycle_id'] ?? 0);
+                    [$listPrice, $starts, $ends] = $invoices->pricing($company, $plan, $cycle, $amount, $data['price_reason'] ?? null);
+
+                    $invoice = $invoices->create($company, [
+                        'plan' => $plan,
+                        'cycle' => $cycle,
+                        'total' => $amount,
+                        'list_price' => $listPrice,
+                        'price_reason' => $data['price_reason'] ?? null,
+                        'starts' => $starts,
+                        'ends' => $ends,
+                        'source' => MembershipInvoice::SOURCE_PLATFORM,
+                    ], $user, issue: false);
+                }
+
+                $charge = MembershipCharge::query()->create([
+                    'company_id' => $company->id,
+                    'membership_invoice_id' => $invoice->id,
+                    'membership_plan_id' => $invoice->membership_plan_id,
+                    'billing_cycle_id' => $invoice->billing_cycle_id,
+                    'amount' => $amount,
+                    'currency' => 'COP',
+                    'concept' => mb_substr($invoice->concept, 0, 160),
+                    'period_starts_at' => $invoice->period_starts_at,
+                    'period_ends_at' => $invoice->period_ends_at,
+                    'status' => MembershipCharge::STATUS_PENDING,
+                    'method' => MembershipCharge::METHOD_MANUAL,
+                    'payment_means' => $data['means'],
+                    'reference' => self::newReference($company),
+                    'external_reference' => isset($data['reference']) && trim((string) $data['reference']) !== '' ? mb_substr(trim((string) $data['reference']), 0, 80) : null,
+                    'receipt_path' => $path,
+                    'note' => isset($data['note']) && trim((string) $data['note']) !== '' ? mb_substr(trim((string) $data['note']), 0, 255) : null,
+                    'attempts' => 1,
+                    'charged_at' => now(),
+                    'paid_at' => MembershipInvoiceService::moment($data['paid_on']),
+                    'created_by_user_id' => $user->id,
+                ]);
+
+                // En la misma transaccion: si el abono no entra, tampoco la factura que nacio para el.
+                $this->membership->approveCharge($charge);
+
+                return $charge;
+            });
+        } catch (Throwable $exception) {
+            if ($path) {
+                Uploads::privateDisk()->delete($path);
+            }
+
+            throw $exception;
+        }
+
+        return $charge->refresh();
+    }
+
+    /**
+     * El cobro pendiente. Si la empresa tiene una factura por pagar, el cobro es su saldo y la
+     * abona a ella; si no, es el precio del proximo periodo y la factura nace al aprobarse.
+     */
     protected function createPending(Company $company, string $method, ?User $user, ?string $note = null): MembershipCharge
     {
+        $open = app(MembershipInvoiceService::class)->openInvoice($company);
+
+        if ($open) {
+            return MembershipCharge::query()->create([
+                'company_id' => $company->id,
+                'membership_invoice_id' => $open->id,
+                'membership_plan_id' => $open->membership_plan_id,
+                'billing_cycle_id' => $open->billing_cycle_id,
+                'amount' => $open->balance(),
+                'currency' => 'COP',
+                'concept' => mb_substr($open->concept, 0, 160),
+                'period_starts_at' => $open->period_starts_at,
+                'period_ends_at' => $open->period_ends_at,
+                'status' => MembershipCharge::STATUS_PENDING,
+                'method' => $method,
+                'payment_means' => $method === MembershipCharge::METHOD_SAVED_CARD ? '48' : null,
+                'reference' => self::newReference($company),
+                'note' => $note ? mb_substr($note, 0, 255) : null,
+                'attempts' => 1,
+                'charged_at' => now(),
+                'created_by_user_id' => $user?->id,
+            ]);
+        }
+
         $quote = $this->quote($company);
 
         if ($quote['amount'] <= 0) {
@@ -314,11 +440,27 @@ class MembershipBillingService
             'period_ends_at' => $quote['ends'],
             'status' => MembershipCharge::STATUS_PENDING,
             'method' => $method,
+            'payment_means' => $method === MembershipCharge::METHOD_SAVED_CARD ? '48' : null,
             'reference' => self::newReference($company),
+            'note' => $note ? mb_substr($note, 0, 255) : null,
             'attempts' => 1,
             'charged_at' => now(),
             'created_by_user_id' => $user?->id,
         ]);
+    }
+
+    /**
+     * El medio DIAN de un pago en linea, por lo que dice la pasarela: tarjeta o transferencia.
+     *
+     * @param  array<string, mixed>  $transaction
+     */
+    public static function meansFor(array $transaction): string
+    {
+        return match (strtoupper((string) ($transaction['payment_method_type'] ?? ''))) {
+            'CARD' => '48',
+            'PSE', 'NEQUI', 'BANCOLOMBIA_TRANSFER', 'DAVIPLATA', 'BANCOLOMBIA_QR' => '47',
+            default => 'ZZZ',
+        };
     }
 
     /**

@@ -3,6 +3,7 @@ import { ArrowDownIcon, ArrowLeftIcon, ArrowUpIcon, MagnifyingGlassIcon, TrashIc
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { ImageGalleryField } from '@/components/catalog/ImageGalleryField';
+import { type VatOption, VatSelect } from '@/components/catalog/VatSelect';
 import { Button, ButtonLink } from '@/components/ui/Button';
 import { Card, CardHeader } from '@/components/ui/Card';
 import { Checkbox, Input, Select, Textarea } from '@/components/ui/Field';
@@ -18,7 +19,7 @@ interface ServiceFormProps {
     service: ServiceFormData | null;
     categories: ServiceOption[];
     pricingModes: ServiceOption[];
-    taxRates: ServiceOption[];
+    vatOptions: VatOption[];
     canViewCost: boolean;
     canEditPrice: boolean;
     /** Cuántas fotos se le montan a cada servicio (Ajustes > Catálogo). */
@@ -34,7 +35,7 @@ const SEARCH_MS = 250;
  * artículos van incluidos) o servicio + artículos (cada uno a su precio vigente en caja, o al
  * que se le fije aquí). El precio final que se ve abajo es el mismo que calcula la caja.
  */
-export default function ServiceForm({ mode, service, categories, pricingModes, taxRates, canViewCost, canEditPrice, imageLimit }: ServiceFormProps) {
+export default function ServiceForm({ mode, service, categories, pricingModes, vatOptions, canViewCost, canEditPrice, imageLimit }: ServiceFormProps) {
     const errors = (usePage<PageProps>().props.errors ?? {}) as Record<string, string>;
 
     const [form, setForm] = useState({
@@ -47,6 +48,7 @@ export default function ServiceForm({ mode, service, categories, pricingModes, t
         online_price: service?.online_price !== null && service?.online_price !== undefined ? String(service.online_price) : '',
         cost: service?.cost ?? 0,
         tax_rate: service?.tax_rate ?? 19,
+        vat_treatment: service?.vat_treatment ?? 'taxed',
         pricing_mode: (service?.pricing_mode ?? 'bundled') as PricingMode,
         open_price: service?.open_price ?? false,
         is_active: service?.is_active ?? true,
@@ -264,13 +266,12 @@ export default function ServiceForm({ mode, service, categories, pricingModes, t
                                     error={errors.price}
                                 />
                             )}
-                            <Select
-                                label="IVA"
-                                required
-                                options={taxRates}
-                                value={String(form.tax_rate)}
-                                onChange={(event) => set('tax_rate', Number(event.target.value))}
-                                error={errors.tax_rate}
+                            <VatSelect
+                                options={vatOptions}
+                                rate={form.tax_rate}
+                                treatment={form.vat_treatment}
+                                onChange={(value) => setForm((current) => ({ ...current, ...value }))}
+                                error={errors.tax_rate ?? errors.vat_treatment}
                             />
                             {canViewCost && (
                                 <Input

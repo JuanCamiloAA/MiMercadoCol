@@ -2,15 +2,20 @@
 
 namespace App\Http\Controllers\Storefront;
 
+use App\Fiscal\DianCatalog;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Fiscal\OrderInvoiceRequest;
 use App\Models\Coupon;
 use App\Models\Customer;
+use App\Models\DaneMunicipality;
 use App\Models\Order;
 use App\Models\PaymentMethod;
 use App\Models\Store;
 use App\Services\CartService;
 use App\Services\CouponService;
 use App\Services\CreditService;
+use App\Services\Fiscal\FiscalActivation;
+use App\Services\Fiscal\FiscalBuyerRules;
 use App\Services\OrderService;
 use App\Services\Payments\OnlineOrderPayments;
 use App\Services\Payments\PaymentContext;
@@ -20,6 +25,7 @@ use App\Services\Storefront\StorefrontConfig;
 use App\Support\StorefrontContext;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -39,6 +45,8 @@ class CheckoutController extends Controller
         protected StoreCreditService $storeCredits,
         protected PaymentMethodAvailability $paymentAvailability,
         protected OnlineOrderPayments $onlinePayments,
+        protected FiscalActivation $fiscalActivation,
+        protected FiscalBuyerRules $fiscalBuyers,
     ) {}
 
     public function create(Request $request): Response|RedirectResponse
@@ -108,6 +116,8 @@ class CheckoutController extends Controller
             ],
             // Saldo a favor por devoluciones: se puede usar como parte del pago.
             'storeCredit' => $storeCredit,
+            // La casilla de la factura electronica: solo si la empresa emite de verdad.
+            'einvoice' => $this->einvoice($store->company_id, $customer),
             'credit' => [
                 'enabled' => (bool) $customer->credit_enabled,
                 'blocked' => (bool) $customer->credit_blocked,
@@ -181,7 +191,8 @@ class CheckoutController extends Controller
         return back()->with('success', 'Quitamos el cupón.');
     }
 
-    public function store(Request $request): RedirectResponse
+    /** La casilla de la factura y sus datos los valida `OrderInvoiceRequest`; lo demas, aqui. */
+    public function store(OrderInvoiceRequest $request): RedirectResponse
     {
         $store = StorefrontContext::requireStore();
         $customer = auth('customer')->user();
@@ -296,6 +307,7 @@ class CheckoutController extends Controller
             'delivery_fee' => $deliveryFee,
             'discount_total' => $coupon['discount'],
             'use_store_credit' => $useStoreCredit,
+            'invoice_data' => $request->invoiceData(),
         ], $store);
 
         // Pago en linea: el pedido espera a la pasarela. Si no se puede abrir el cobro, el pedido se
@@ -322,6 +334,29 @@ class CheckoutController extends Controller
         }
 
         return redirect()->route('storefront.orders.show', $order)->with('success', 'Recibimos tu pedido.');
+    }
+
+    /**
+     * Lo que necesita la casilla «Necesito factura electrónica»: los datos de la cuenta para
+     * prellenar y las listas del formulario. Null si la empresa no emite: la casilla no existe.
+     *
+     * @return array<string, mixed>|null
+     */
+    protected function einvoice(int $companyId, Customer $customer): ?array
+    {
+        if (! $this->fiscalActivation->emits($companyId)) {
+            return null;
+        }
+
+        $data = $this->fiscalBuyers->dataFrom($customer);
+        $municipality = $data['municipality_code'] ? DaneMunicipality::query()->find($data['municipality_code']) : null;
+
+        return [
+            'data' => [...$data, 'responsibilities' => $data['responsibilities'] ?? []],
+            'municipality_label' => $municipality?->label(),
+            'document_types' => Customer::documentTypeOptions(),
+            ...Arr::only(DianCatalog::forScreens(), ['person_types', 'responsibilities']),
+        ];
     }
 
     /**

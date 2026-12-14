@@ -95,6 +95,12 @@ interface PaymentDialogProps {
     sellers?: { value: number; label: string; position: string | null }[];
     seller?: number | null;
     onSellerChange?: (seller: number | null) => void;
+    /**
+     * Facturación electrónica del cobro; nulo si la empresa no emite. Con «Factura electrónica»
+     * encendida o con un pago a crédito, la venta sale como factura a nombre del cliente, y sin sus
+     * datos completos no se confirma (`problem` dice qué falta).
+     */
+    einvoice?: { requested: boolean; customerName: string | null; problem: string | null; onComplete?: () => void } | null;
 }
 
 const KEYPAD = ['7', '8', '9', '4', '5', '6', '1', '2', '3', '00', '0', 'C'];
@@ -140,6 +146,7 @@ export default function PaymentDialog({
     seller,
     onSellerChange,
     fixedPayments,
+    einvoice = null,
 }: PaymentDialogProps) {
     const [payments, setPayments] = useState<PaymentLine[]>([]);
     const [active, setActive] = useState<string | null>(null);
@@ -426,8 +433,19 @@ export default function PaymentDialog({
         return null;
     }, [payments, byKey, gatewayLine, change]);
 
+    // A crédito la factura es obligatoria: la cartera queda a nombre del cliente.
+    const invoiceBound = einvoice !== null && (einvoice.requested || creditUsed > 0);
+    const invoiceBlocked = invoiceBound && einvoice?.problem != null;
+
     const canConfirm =
-        payments.length > 0 && paid >= payable && creditUsed <= available && !needsCreditApproval && payable > 0 && problem === null && (!gatewayLine || onStartGateway !== undefined);
+        payments.length > 0 &&
+        paid >= payable &&
+        creditUsed <= available &&
+        !needsCreditApproval &&
+        payable > 0 &&
+        problem === null &&
+        !invoiceBlocked &&
+        (!gatewayLine || onStartGateway !== undefined);
 
     const confirm = useCallback(() => {
         if (!canConfirm || submitting) {
@@ -869,6 +887,30 @@ export default function PaymentDialog({
                                         <dd className="font-mono tabular">{customer.credit_term_days} días</dd>
                                     </div>
                                 </dl>
+                            </div>
+                        )}
+
+                        {invoiceBound && einvoice && (
+                            <div
+                                className={cn(
+                                    'flex flex-col gap-1.5 rounded-control border px-3 py-2 text-[0.78125rem]',
+                                    invoiceBlocked ? 'border-[var(--danger)]/50 bg-[var(--danger-soft)]' : 'border-[var(--line)] bg-[var(--surface-2)]',
+                                )}
+                            >
+                                <p className="font-medium">
+                                    {!einvoice.requested ? 'La venta a crédito sale como factura electrónica' : 'Sale como factura electrónica'}
+                                    {einvoice.customerName ? ` a nombre de ${einvoice.customerName}.` : '.'}
+                                </p>
+                                {invoiceBlocked && (
+                                    <>
+                                        <p className="text-[var(--danger)]">{einvoice.problem}</p>
+                                        {einvoice.onComplete && (
+                                            <Button size="sm" variant="secondary" onClick={einvoice.onComplete}>
+                                                {einvoice.customerName ? 'Completar los datos de facturación' : 'Crear el cliente con sus datos'}
+                                            </Button>
+                                        )}
+                                    </>
+                                )}
                             </div>
                         )}
 

@@ -469,8 +469,11 @@ class PlanEntitlementsTest extends TestCase
                 ->all();
 
             // Lo que nacio despues de los planes por funciones (medios de pago, suscriptores de la
-            // tienda) no existia antes: no se puede ganar ni perder; se compara lo que si existia.
-            $existed = fn (string $name) => ! str_starts_with($name, 'payment_methods.') && $name !== 'pos.sale.gateway' && ! str_starts_with($name, 'storefront.newsletter.');
+            // tienda, facturacion electronica) no existia antes: no se puede ganar ni perder; se
+            // compara lo que si existia. La facturacion ademas no entra a ningun plan hasta que la
+            // plataforma la incluya en Planes.
+            $existed = fn (string $name) => ! str_starts_with($name, 'payment_methods.') && $name !== 'pos.sale.gateway'
+                && ! str_starts_with($name, 'storefront.newsletter.') && ! str_starts_with($name, 'einvoicing.');
 
             foreach ($users as $user) {
                 $user->flushEffectivePermissionCache();

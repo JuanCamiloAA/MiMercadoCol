@@ -1,6 +1,7 @@
 import { router, useForm } from '@inertiajs/react';
 import { BuildingsIcon, CrosshairIcon, MapPinIcon, PencilSimpleIcon, PlusIcon, StackIcon, TrashIcon, UploadSimpleIcon } from '@phosphor-icons/react';
 import { type FormEvent, useState } from 'react';
+import { MunicipalitySelect } from '@/components/fiscal/MunicipalitySelect';
 import { LocationPicker } from '@/components/maps/LocationPicker';
 import type { MapConfig } from '@/components/maps/types';
 import { Button, ButtonLink } from '@/components/ui/Button';
@@ -9,6 +10,7 @@ import { ConfirmDialog, Modal } from '@/components/ui/Modal';
 import { Badge, PageHeader } from '@/components/ui/Misc';
 import { EmptyState } from '@/components/ui/Table';
 import AppLayout from '@/layouts/AppLayout';
+import { useEInvoicing } from '@/lib/einvoicing';
 import { money, number } from '@/lib/format';
 import { usePermission } from '@/lib/permissions';
 
@@ -25,6 +27,9 @@ interface StoreRow {
     closes_at: string;
     suggested_cash_base: number;
     is_active: boolean;
+    municipality_code: string | null;
+    municipality_label: string | null;
+    postal_code: string | null;
     registers_count: number;
     employees_count: number;
 }
@@ -36,6 +41,8 @@ interface StoresIndexProps {
 
 export default function StoresIndex({ stores, map }: StoresIndexProps) {
     const { can } = usePermission();
+    const einvoicing = useEInvoicing();
+    const [municipalityLabel, setMunicipalityLabel] = useState<string | null>(null);
     // Una sede nueva arranca el mapa donde ya hay otra de la empresa, no en el centro del país.
     const located = stores.find((store) => store.latitude !== null && store.longitude !== null);
     const otherStore = located && located.latitude !== null && located.longitude !== null ? { lat: located.latitude, lng: located.longitude } : null;
@@ -86,6 +93,20 @@ export default function StoresIndex({ stores, map }: StoresIndexProps) {
         closes_at: '21:00',
         suggested_cash_base: 200000,
         is_active: true as boolean,
+        municipality_code: null as string | null,
+        postal_code: '',
+    });
+
+    // Con el módulo apagado no viajan los datos fiscales: así no se borra lo que la sede ya tenía.
+    form.transform((data) => {
+        if (einvoicing.visible) {
+            return data;
+        }
+
+        const { municipality_code, postal_code, ...rest } = data;
+        void [municipality_code, postal_code];
+
+        return rest as typeof data;
     });
 
     const openCreate = () => {
@@ -101,7 +122,10 @@ export default function StoresIndex({ stores, map }: StoresIndexProps) {
             closes_at: '21:00',
             suggested_cash_base: 200000,
             is_active: true,
+            municipality_code: null,
+            postal_code: '',
         });
+        setMunicipalityLabel(null);
         form.clearErrors();
         setCreating(true);
     };
@@ -119,7 +143,10 @@ export default function StoresIndex({ stores, map }: StoresIndexProps) {
             closes_at: store.closes_at,
             suggested_cash_base: store.suggested_cash_base,
             is_active: store.is_active,
+            municipality_code: store.municipality_code,
+            postal_code: store.postal_code ?? '',
         });
+        setMunicipalityLabel(store.municipality_label);
         form.clearErrors();
         setEditing(store);
     };
@@ -186,6 +213,7 @@ export default function StoresIndex({ stores, map }: StoresIndexProps) {
 
                             <dl className="mt-3 flex flex-col gap-1.5 text-[0.78125rem]">
                                 <Row label="Dirección" value={[store.address, store.city].filter(Boolean).join(', ') || null} />
+                                {einvoicing.visible && <Row label="Municipio DANE" value={store.municipality_label ?? store.municipality_code} />}
                                 <Row label="Buscador" value={store.latitude !== null ? 'Con ubicación' : 'Sin ubicación'} />
                                 <Row label="Teléfono" value={store.phone} mono />
                                 <Row label="Horario" value={`${store.opens_at} – ${store.closes_at}`} mono />
@@ -265,6 +293,28 @@ export default function StoresIndex({ stores, map }: StoresIndexProps) {
                     />
                     <Input label="Ciudad" value={form.data.city} onChange={(event) => form.setData('city', event.target.value)} error={form.errors.city} />
                     <Input label="Teléfono" value={form.data.phone} onChange={(event) => form.setData('phone', event.target.value)} error={form.errors.phone} />
+                    {einvoicing.visible && (
+                        <>
+                            <MunicipalitySelect
+                                value={form.data.municipality_code}
+                                initialLabel={municipalityLabel}
+                                onChange={(code, label) => {
+                                    form.setData('municipality_code', code);
+                                    setMunicipalityLabel(label);
+                                }}
+                                error={form.errors.municipality_code}
+                                hint="El de la dirección de la sede; va en la factura electrónica."
+                            />
+                            <Input
+                                label="Código postal"
+                                inputMode="numeric"
+                                maxLength={6}
+                                value={form.data.postal_code}
+                                onChange={(event) => form.setData('postal_code', event.target.value.replace(/\D/g, ''))}
+                                error={form.errors.postal_code}
+                            />
+                        </>
+                    )}
                     <div className="flex flex-col gap-2 rounded-control border border-[var(--line)] bg-[var(--surface-2)] p-3 sm:col-span-2">
                         <p className="text-[0.8125rem] font-medium">Ubicación para el buscador de la landing</p>
                         <LocationPicker

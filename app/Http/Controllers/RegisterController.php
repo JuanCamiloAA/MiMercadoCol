@@ -31,6 +31,8 @@ class RegisterController extends Controller
                 'code' => $register->code,
                 'store' => $register->store ? ['id' => $register->store->id, 'name' => $register->store->name] : null,
                 'is_active' => (bool) $register->is_active,
+                'terminal_code' => $register->terminal_code,
+                'terminal_location' => $register->terminal_location,
                 'open_session' => $register->openSession ? [
                     'id' => $register->openSession->id,
                     'cashier' => $register->openSession->user?->full_name,
@@ -124,6 +126,9 @@ class RegisterController extends Controller
                 Rule::unique('registers', 'code')->ignore($ignoreId)->where(fn ($query) => $query->where('store_id', $request->integer('store_id'))),
             ],
             'is_active' => ['boolean'],
+            // Facturacion electronica: como se identifica la caja en el documento POS.
+            'terminal_code' => ['nullable', 'string', 'max:30'],
+            'terminal_location' => ['nullable', 'string', 'max:120'],
         ], [
             'store_id.required' => 'Elige la sede.',
             'name.required' => 'Ponle un nombre a la caja.',

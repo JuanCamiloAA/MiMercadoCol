@@ -84,8 +84,9 @@ El bloqueo de crédito por mora corre una vez al día. En producción basta con 
 
 Para ejecutarlo a mano: `php artisan credit:block-overdue`.
 
-La ronda de membresías corre a las 03:00: cobra las renovaciones automáticas, pasa a gracia lo
-vencido, suspende lo que agotó la gracia, manda recordatorios y vence las contrataciones sin pagar.
+La ronda de membresías corre a las 03:00: factura y cobra las renovaciones automáticas, pasa a gracia
+lo vencido (o cierra sin gracia a la empresa que se retiró), suspende lo que agotó la gracia, manda
+recordatorios y vence las contrataciones sin pagar.
 A mano: `php artisan membership:process` (con `--dry-run` muestra lo que haría sin tocar nada).
 
 A las 02:30 se cierra el saldo a favor que ya venció: `php artisan store-credit:expire`.
@@ -95,6 +96,11 @@ pedido en línea que esperaba el pago (suelta la mercancía apartada, el saldo a
 devuelve la caja al cobro. Antes de vencer uno le pregunta a la pasarela: si sí se pagó, lo aprueba.
 Sin el cron, un pedido en línea sin pagar se queda apartando mercancía. La espera se ajusta en
 **Ajustes > Reglas de caja** (`payments.online_hold_minutes`, 30 minutos; `payments.pos_link_minutes`, 15).
+
+Cada minuto, `php artisan fiscal:dispatch` barre la facturación electrónica: recoge lo que quedó en
+espera, consulta lo que el proveedor dejó «en proceso» y recupera un envío que se quedó a medias. Es la
+red de seguridad de la cola `fiscal`, no su reemplazo. A las 07:00, `php artisan fiscal:alerts` avisa
+por correo de numeraciones por agotarse, resoluciones por vencer y documentos con problemas.
 
 ### Pasarela de pagos (Wompi)
 
@@ -306,6 +312,9 @@ demás: `php artisan db:seed --class=FashionCompanySeeder`.
 | Plazos de pago | `/plazos-pago` | `payment_terms.index.view` |
 | Medios de pago | `/medios-pago` | `payment_methods.index.view` (pasarelas: `payment_methods.gateways.view`; datáfonos: `payment_methods.terminals.view`; transacciones y conciliar: `payment_methods.transactions.view` / `.reconcile`) |
 | Membresía de la empresa | `/ajustes?pestana=membresia` | `settings.membership.view` (pagar: `settings.membership.manage_payment`) |
+| Facturación electrónica | `/facturacion-electronica` | `einvoicing.index.view` (encender o apagar: `einvoicing.index.activate`) |
+| Configuración de la facturación | `/facturacion-electronica/configuracion` | `einvoicing.setup.view` (guardar: `.edit`; cuentas del proveedor: `.connect`; probar y documentos de prueba: `.test`) |
+| Documentos electrónicos | `/facturacion-electronica/documentos` | `einvoicing.documents.view` (reintentar y corregir: `.retry`; bajar PDF o XML: `.download`; reenviar el correo: `.resend`) |
 | Landing pública | `/` | pública |
 | Contratar | `/contratar` | pública |
 | **Plataforma** (solo super usuario) | | |
@@ -316,6 +325,9 @@ demás: `php artisan db:seed --class=FashionCompanySeeder`.
 | Pasarelas para empresas | `/plataforma/pasarelas-empresas` | `platform.gateway.view` |
 | Editor de la landing | `/plataforma/landing` | `platform.landing.view` |
 | Carga masiva (CSV) | `/plataforma/carga-masiva` | `platform.imports.view` |
+| Facturación electrónica (conectores y UVT) | `/plataforma/facturacion-electronica` | `platform.einvoicing.view` |
+| Facturación electrónica de la plataforma (facturas de membresía) | `/plataforma/facturacion-electronica/emisor` | `platform.einvoicing.view` (configurar: `platform.einvoicing.issuer`) |
+| Cobros de membresía (facturas, pagos, notas crédito) | `/plataforma/cobros-membresia` | `platform.membership_billing.view` |
 
 ---
 
@@ -346,6 +358,14 @@ demás: `php artisan db:seed --class=FashionCompanySeeder`.
   que traía y se puede buscar por él en Ventas y Compras.
 - La membresía (planes, ciclos, prueba, gracia, suspensión, cobros) vive en
   `App\Services\Membership\*`. Una empresa suspendida solo llega a Ajustes > Membresía para pagar.
+- **Cada cobro de membresía genera su factura**, con IVA incluido y saldo. En *Plataforma > Cobros de
+  membresía* (y en *Empresas > Editar > Cobros y facturas*) el super usuario genera cobros, registra
+  pagos recibidos por fuera (con medio, referencia, fecha y soporte), hace la nota crédito cuando una
+  empresa se retira (días sin usar, periodo completo o valor a criterio) y registra la devolución de
+  lo que ya estaba pagado. Si la plataforma tiene activa su facturación electrónica (*Plataforma >
+  Facturación electrónica > Facturación de la plataforma*), cada factura y cada nota salen como
+  documento electrónico por el proveedor tecnológico. La empresa ve y descarga las suyas en
+  *Ajustes > Membresía*.
 - **Qué incluye un plan** se arma en *Plataforma > Planes* con el mismo árbol de permisos de Roles:
   módulo entero, una página o una acción suelta. A una empresa se le pueden dar o quitar cosas por
   fuera de su plan, con vencimiento, y ponerle un precio especial (*Plataforma > Empresas > Plan y
@@ -952,6 +972,81 @@ sum(sale_payments.amount) - change_amount(efectivo) == sales.total
 Esa resta es la que usan el arqueo de caja, el informe Z y los informes por medio de pago
 (`SalePayment::NET_AMOUNT_SQL`). Sumar `amount` a secas infla el efectivo.
 
+### Facturación electrónica
+
+Es **opcional y por empresa** (módulo `einvoicing`). Mientras no se active, nada cambia: ni la
+caja, ni el tiquete, ni la tienda. La emisión la hace un **proveedor tecnológico** autorizado por la
+DIAN; el sistema arma el documento, se lo entrega y guarda lo que responde.
+
+**Cómo se enciende.** El plan tiene que incluir `einvoicing.*` (Plataforma > Planes, o una
+excepción de plan). Luego, en **Facturación electrónica**:
+
+1. **Empezar** deja el módulo *en preparación*: no emite nada todavía.
+2. En **Configuración**: los datos fiscales de la empresa (NIT, DV, responsabilidades, municipio),
+   la cuenta del proveedor en pruebas y en producción (guardar, **Probar conexión** y **Usar esta
+   cuenta**), la numeración autorizada por caja, sede o empresa (o **Sincronizar**, si el proveedor
+   la entrega), las equivalencias que pida el proveedor y las reglas (documento POS o factura en la
+   caja, tope en UVT). En **Pruebas** se emiten documentos de prueba sin validez fiscal.
+3. En **Medios de pago**, el medio DIAN de cada medio activo (el efectivo y la transferencia ya lo
+   traen).
+4. **Activar** solo se habilita con la lista de requisitos completa: cuenta de producción probada,
+   numeración vigente para cada caja, documentos de prueba aceptados y códigos confirmados. El
+   conector de prueba no sirve para producción.
+
+**Qué emite cada operación.** Una venta en la caja sale como *documento equivalente POS* o como
+*factura* (si el cliente la pide con su ficha completa, o si es a crédito, según las reglas). Una
+devolución o una anulación sacan su nota (crédito o ajuste del POS) contra el documento original,
+que nunca cambia; un cambio en caja deja la nota y un documento nuevo, con el cambio como medio de
+pago. En la tienda en línea el cliente marca **Necesito factura electrónica** al confirmar el pedido;
+la factura sale al entregarlo, con los datos que dejó, y la baja en PDF desde **Mis pedidos**. Lo
+que llega del sistema anterior por la carga masiva no emite.
+
+**Cómo viaja.** La venta guarda una foto del documento en su misma transacción y el envío va por la
+cola `fiscal` cuando la venta ya quedó confirmada: con una cola de verdad (`database` o `redis`) la
+caja no espera al proveedor; con `QUEUE_CONNECTION=sync` el envío corre al final de la misma
+petición. El tiquete
+imprime el número, el CUFE o CUDE y el QR cuando ya llegaron. En **Documentos** está cada uno con
+su estado (en espera, enviando, en proceso, aceptado, rechazado, con fallas), sus intentos y las
+acciones: reintentar, corregir y reenviar (mismo número, revisión nueva), bajar el PDF o el XML y
+reenviar el correo. Un error de red o del proveedor se reintenta solo, con espera creciente y
+siempre con el mismo número.
+
+**La cola.** `composer dev` ya la atiende (`queue:listen --queue=fiscal,default`). En producción:
+
+```bash
+php artisan queue:work --queue=fiscal,default
+```
+
+Sin worker no se pierde nada: `fiscal:dispatch` (cada minuto, con el cron) recoge lo que quedó en
+espera, solo que más despacio.
+
+**Municipios.** La lista oficial (DIVIPOLA) se descarga del geoportal del DANE y se carga con
+`php artisan fiscal:import-municipalities ruta/al/archivo.csv` (se puede volver a correr: actualiza y
+no duplica). La semilla solo trae los siete que usa la demostración.
+
+**La demostración.** «La Canasta» queda *en preparación*, con el conector de prueba en el ambiente
+de pruebas (probado y en uso), numeración de pruebas (`PPOS`, `PFE`, `PNC`, `PNA`) y sus clientes con
+NIT listos para facturarles. En **Configuración > Pruebas** se emiten documentos de prueba; las
+ventas sembradas no emiten.
+
+**Un conector nuevo** (otro proveedor):
+
+1. Una clase en `app/Fiscal/Providers/` que extienda `AbstractFiscalProvider`: `fields()` (las llaves
+   que pide la pantalla), `capabilities()` (lo que ofrece), `test()`, `send()` con el
+   `CanonicalDocument` y, según lo que ofrezca, `fetch()`, `download()`, `email()`,
+   `numberingRanges()`, `mappings()` y `verifyWebhook()`.
+2. Sumarla a `FiscalProviderRegistry::DRIVERS`.
+3. Resumir el contrato verificado con el proveedor (URLs, autenticación, respuestas, fecha) en
+   `config/fiscal_<proveedor>.php`, como `config/fiscal_generic.php`.
+4. Pruebas de contrato con `fakeFiscalApi()` de `CreatesFiscalSetup`.
+5. Encenderlo para las empresas en **Plataforma > Facturación electrónica**.
+
+Mientras no haya conector propio, el **conector genérico** (`generic`) habla un contrato del
+sistema firmado con HMAC (`config/fiscal_generic.php`) que un integrador puede implementar en un
+servicio intermedio. Los avisos del proveedor llegan a
+`https://<dominio>/webhooks/facturacion/<proveedor>/<token>`, un token por cuenta, y son solo una
+pista: el sistema consulta el documento antes de creerles.
+
 ### En la caja
 
 **Redondeo a la moneda menor.** Colombia dejó de circular monedas pequeñas, así que el total a
@@ -1187,6 +1282,12 @@ Corren contra la base `canasta_pos_test` (se crea sola con `RefreshDatabase`). C
   abona, se gasta, se devuelve al anular y vence, rechazo documentado, plazo con PIN, cambio que cobra la
   diferencia o devuelve lo que sobra; en la tienda, la solicitud que aparta cantidades, aprobar, recibir,
   resolver, rechazar, retirar, permisos por paso y el saldo a favor en el checkout y en la entrega.
+- Facturación electrónica (`Fiscal*Test`): apagada no cambia nada; requisitos para activar; documento
+  POS o factura según las reglas; totales iguales a los de la venta (peso, descuentos, cupón, 3x2,
+  servicios, domicilio, redondeo); nota por devolución parcial, a crédito y por anulación sin tocar el
+  original; cambio en caja; lo importado no emite; numeración que no se repite ni cambia al reintentar;
+  despacho con firma, reintentos, consulta y nota que espera a su original; pedido en línea con los
+  datos de facturación y el PDF solo para su dueño; y la semilla de demostración.
 - **Barrido de pantallas** (`RouteSmokeTest`): abre las rutas GET del panel y exige que
   ninguna reviente. Es la red que atrapa la consulta rota o la prop que se dejó de enviar.
 
@@ -1201,6 +1302,10 @@ php artisan membership:process       # ronda diaria de membresías (--dry-run pa
 php artisan payments:expire          # vence los cobros por pasarela sin pagar (corre cada minuto)
 php artisan queue:work               # envía los correos de pedidos
 php artisan queue:work --queue=imports  # procesa las importaciones de catálogo
+php artisan queue:work --queue=fiscal,default  # envía la facturación electrónica (y lo demás)
+php artisan fiscal:dispatch          # barre la facturación pendiente o en proceso (corre cada minuto)
+php artisan fiscal:alerts            # avisa numeraciones por agotarse y documentos con problemas
+php artisan fiscal:import-municipalities ruta/DIVIPOLA.csv  # carga los municipios del DANE
 npm run dev                          # front en caliente
 npx tsc --noEmit                     # revisión de tipos
 php artisan test --filter=RouteSmokeTest   # revisa que ninguna pantalla reviente

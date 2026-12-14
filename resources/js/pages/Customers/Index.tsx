@@ -1,17 +1,19 @@
-import { Link, router, useForm } from '@inertiajs/react';
-import { PencilSimpleIcon, PlusIcon, TrashIcon, UploadSimpleIcon, UsersIcon } from '@phosphor-icons/react';
-import { type FormEvent, useState } from 'react';
+import { FiscalBuyerFields, type FiscalOption } from '@/components/fiscal/FiscalBuyerFields';
 import { Button, ButtonLink } from '@/components/ui/Button';
 import { Card, StatCard } from '@/components/ui/Card';
 import { Checkbox, Input, Select, Textarea } from '@/components/ui/Field';
-import { ConfirmDialog, Modal } from '@/components/ui/Modal';
 import { Badge, PageHeader, SearchInput } from '@/components/ui/Misc';
+import { ConfirmDialog, Modal } from '@/components/ui/Modal';
 import { EmptyState, Pagination, Table, TBody, TD, TH, THead, TR } from '@/components/ui/Table';
 import { useFilters } from '@/hooks/use-filters';
 import AppLayout from '@/layouts/AppLayout';
+import { checkDigit, useEInvoicing } from '@/lib/einvoicing';
 import { money, number } from '@/lib/format';
 import { usePermission } from '@/lib/permissions';
 import type { Paginated } from '@/types';
+import { Link, router, useForm } from '@inertiajs/react';
+import { PencilSimpleIcon, PlusIcon, TrashIcon, UploadSimpleIcon, UsersIcon } from '@phosphor-icons/react';
+import { type FormEvent, useState } from 'react';
 
 interface CustomerRow {
     id: number;
@@ -34,19 +36,55 @@ interface CustomerRow {
     balance: number;
     overdue_balance: number;
     available_credit: number;
+    check_digit: string | null;
+    person_type: string | null;
+    first_names: string | null;
+    last_names: string | null;
+    vat_responsible: boolean | null;
+    responsibilities: string[];
+    municipality_code: string | null;
+    postal_code: string | null;
+    invoice_email: string | null;
 }
 
 interface CustomersIndexProps {
     customers: Paginated<CustomerRow>;
     filters: { search: string; credit: string; status: string };
     metrics: { total: number; with_credit: number; blocked: number; online: number };
-    documentTypes: string[];
+    documentTypes: FiscalOption[];
+    personTypes: FiscalOption[];
+    responsibilities: FiscalOption[];
     paymentTerms: { value: number; label: string; days: number }[];
     defaultPaymentTermId: number | null;
 }
 
-export default function CustomersIndex({ customers, filters: initialFilters, metrics, documentTypes, paymentTerms, defaultPaymentTermId }: CustomersIndexProps) {
+/** Los datos de facturación del formulario, vacíos o desde la ficha. */
+function fiscalData(customer?: CustomerRow) {
+    return {
+        check_digit: customer?.check_digit ?? '',
+        person_type: customer?.person_type ?? '',
+        first_names: customer?.first_names ?? '',
+        last_names: customer?.last_names ?? '',
+        vat_responsible: Boolean(customer?.vat_responsible),
+        responsibilities: customer?.responsibilities ?? ([] as string[]),
+        municipality_code: customer?.municipality_code ?? '',
+        postal_code: customer?.postal_code ?? '',
+        invoice_email: customer?.invoice_email ?? '',
+    };
+}
+
+export default function CustomersIndex({
+    customers,
+    filters: initialFilters,
+    metrics,
+    documentTypes,
+    personTypes,
+    responsibilities,
+    paymentTerms,
+    defaultPaymentTermId,
+}: CustomersIndexProps) {
     const { can } = usePermission();
+    const einvoicing = useEInvoicing();
     const { filters, update, reset, hasActive } = useFilters('customers.index', initialFilters);
     const [editing, setEditing] = useState<CustomerRow | null>(null);
     const [creating, setCreating] = useState(false);
@@ -69,7 +107,37 @@ export default function CustomersIndex({ customers, filters: initialFilters, met
         is_online_user: false as boolean,
         password: '',
         is_active: true as boolean,
+        ...fiscalData(),
     });
+
+    // Con el módulo apagado el formulario no manda los datos de facturación y la ficha conserva los suyos.
+    form.transform((data) => {
+        if (einvoicing.visible) {
+            return data;
+        }
+
+        const {
+            check_digit,
+            person_type,
+            first_names,
+            last_names,
+            vat_responsible,
+            responsibilities,
+            municipality_code,
+            postal_code,
+            invoice_email,
+            ...rest
+        } = data;
+        void [check_digit, person_type, first_names, last_names, vat_responsible, responsibilities, municipality_code, postal_code, invoice_email];
+
+        return rest as typeof data;
+    });
+
+    const setDocumentNumber = (value: string) =>
+        form.setData((current) => ({ ...current, document_number: value, check_digit: current.document_type === 'NIT' ? checkDigit(value) : '' }));
+
+    const setDocumentType = (value: string) =>
+        form.setData((current) => ({ ...current, document_type: value, check_digit: value === 'NIT' ? checkDigit(current.document_number) : '' }));
 
     const openCreate = () => {
         form.setData({
@@ -88,6 +156,7 @@ export default function CustomersIndex({ customers, filters: initialFilters, met
             is_online_user: false,
             password: '',
             is_active: true,
+            ...fiscalData(),
         });
         form.clearErrors();
         setCreating(true);
@@ -110,6 +179,7 @@ export default function CustomersIndex({ customers, filters: initialFilters, met
             is_online_user: customer.is_online_user,
             password: '',
             is_active: customer.is_active,
+            ...fiscalData(customer),
         });
         form.clearErrors();
         setEditing(customer);
@@ -235,18 +305,18 @@ export default function CustomersIndex({ customers, filters: initialFilters, met
                                         ) : (
                                             <span className="text-[0.84375rem] font-medium text-[var(--text)]">{customer.name}</span>
                                         )}
-                                        <p className="font-mono text-[0.71875rem] text-[var(--muted)] tabular">
+                                        <p className="tabular font-mono text-[0.71875rem] text-[var(--muted)]">
                                             {customer.document_type} {customer.document_number}
                                         </p>
                                     </TD>
                                     <TD>
-                                        <p className="font-mono text-[0.78125rem] tabular">{customer.phone ?? '—'}</p>
+                                        <p className="tabular font-mono text-[0.78125rem]">{customer.phone ?? '—'}</p>
                                         <p className="text-[0.71875rem] text-[var(--muted)]">{customer.neighborhood ?? ''}</p>
                                     </TD>
-                                    <TD align="right" className="font-mono text-[0.8125rem] tabular">
+                                    <TD align="right" className="tabular font-mono text-[0.8125rem]">
                                         {customer.credit_enabled ? money(customer.credit_limit) : '—'}
                                     </TD>
-                                    <TD align="right" className="font-mono text-[0.8125rem] tabular">
+                                    <TD align="right" className="tabular font-mono text-[0.8125rem]">
                                         {customer.balance > 0 ? (
                                             <span className={customer.overdue_balance > 0 ? 'text-[var(--danger)]' : 'text-[var(--text)]'}>
                                                 {money(customer.balance)}
@@ -255,7 +325,7 @@ export default function CustomersIndex({ customers, filters: initialFilters, met
                                             <span className="text-[var(--muted)]">—</span>
                                         )}
                                     </TD>
-                                    <TD align="right" className="font-mono text-[0.8125rem] text-[var(--accent)] tabular">
+                                    <TD align="right" className="tabular font-mono text-[0.8125rem] text-[var(--accent)]">
                                         {customer.credit_enabled ? money(customer.available_credit) : '—'}
                                     </TD>
                                     <TD align="center">
@@ -268,10 +338,20 @@ export default function CustomersIndex({ customers, filters: initialFilters, met
                                     <TD align="right">
                                         <div className="flex items-center justify-end gap-1">
                                             {can('customers.index.edit') && (
-                                                <Button size="sm" variant="ghost" icon={<PencilSimpleIcon size={15} />} onClick={() => openEdit(customer)} />
+                                                <Button
+                                                    size="sm"
+                                                    variant="ghost"
+                                                    icon={<PencilSimpleIcon size={15} />}
+                                                    onClick={() => openEdit(customer)}
+                                                />
                                             )}
                                             {can('customers.index.delete') && (
-                                                <Button size="sm" variant="ghost" icon={<TrashIcon size={15} />} onClick={() => setToDelete(customer)} />
+                                                <Button
+                                                    size="sm"
+                                                    variant="ghost"
+                                                    icon={<TrashIcon size={15} />}
+                                                    onClick={() => setToDelete(customer)}
+                                                />
                                             )}
                                         </div>
                                     </TD>
@@ -313,18 +393,31 @@ export default function CustomersIndex({ customers, filters: initialFilters, met
                     <Select
                         label="Tipo de documento"
                         required
-                        options={documentTypes.map((type) => ({ value: type, label: type }))}
+                        options={documentTypes}
                         value={form.data.document_type}
-                        onChange={(event) => form.setData('document_type', event.target.value)}
+                        onChange={(event) => setDocumentType(event.target.value)}
                         error={form.errors.document_type}
                     />
-                    <Input
-                        label="Número de documento"
-                        required
-                        value={form.data.document_number}
-                        onChange={(event) => form.setData('document_number', event.target.value)}
-                        error={form.errors.document_number}
-                    />
+                    <div className="flex items-start gap-2">
+                        <Input
+                            label="Número de documento"
+                            required
+                            value={form.data.document_number}
+                            onChange={(event) => setDocumentNumber(event.target.value)}
+                            error={form.errors.document_number}
+                            containerClassName="flex-1"
+                        />
+                        {einvoicing.visible && form.data.document_type === 'NIT' && (
+                            <Input
+                                label="DV"
+                                value={form.data.check_digit}
+                                readOnly
+                                hint="Se calcula"
+                                error={form.errors.check_digit}
+                                containerClassName="w-16"
+                            />
+                        )}
+                    </div>
                     <Input
                         label="Nombre"
                         required
@@ -339,7 +432,12 @@ export default function CustomersIndex({ customers, filters: initialFilters, met
                         onChange={(event) => form.setData('business_name', event.target.value)}
                         error={form.errors.business_name}
                     />
-                    <Input label="Teléfono" value={form.data.phone} onChange={(event) => form.setData('phone', event.target.value)} error={form.errors.phone} />
+                    <Input
+                        label="Teléfono"
+                        value={form.data.phone}
+                        onChange={(event) => form.setData('phone', event.target.value)}
+                        error={form.errors.phone}
+                    />
                     <Input
                         label="Correo"
                         type="email"
@@ -367,6 +465,32 @@ export default function CustomersIndex({ customers, filters: initialFilters, met
                         error={form.errors.delivery_notes}
                         className="sm:col-span-2"
                     />
+
+                    {einvoicing.visible && (
+                        <fieldset className="rounded-card border border-[var(--line)] p-4 sm:col-span-2">
+                            <legend className="px-1 text-[0.8125rem] font-semibold">Datos de facturación</legend>
+                            <p className="mb-3 text-[0.75rem] text-[var(--muted)]">
+                                Para emitirle factura electrónica a su nombre. Son opcionales aquí; la caja los pide cuando el cliente la necesita.
+                            </p>
+                            <div className="grid gap-4">
+                                <FiscalBuyerFields
+                                    value={form.data}
+                                    onChange={(patch) => form.setData((current) => ({ ...current, ...patch }))}
+                                    errors={form.errors}
+                                    personTypes={personTypes}
+                                    responsibilities={responsibilities}
+                                />
+                                <Input
+                                    label="Correo para la factura"
+                                    type="email"
+                                    value={form.data.invoice_email}
+                                    onChange={(event) => form.setData('invoice_email', event.target.value)}
+                                    error={form.errors.invoice_email}
+                                    hint="Si lo dejas vacío, se usa el correo del cliente."
+                                />
+                            </div>
+                        </fieldset>
+                    )}
 
                     <div className="sm:col-span-2">
                         <Checkbox

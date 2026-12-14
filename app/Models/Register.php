@@ -13,7 +13,7 @@ class Register extends Model
 {
     use BelongsToCompany, HasFactory;
 
-    protected $fillable = ['company_id', 'store_id', 'name', 'code', 'is_active'];
+    protected $fillable = ['company_id', 'store_id', 'name', 'code', 'is_active', 'terminal_code', 'terminal_location'];
 
     protected function casts(): array
     {

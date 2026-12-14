@@ -1,4 +1,5 @@
 import type { EntitlementTreeModule } from '@/components/membership/PlanTree';
+import type { InvoiceRow } from '@/components/platform/membership-billing/types';
 import type { NavigationOverrides } from '@/lib/navigation';
 import type { MembershipStatus } from '@/types';
 
@@ -147,6 +148,26 @@ export interface ReceiptSample {
     qr: string | null;
     /** La canasta en negro, si se pide logo y no se ha subido ninguno. */
     default_logo: string;
+    /** El bloque del documento electrónico; nulo con el módulo apagado. */
+    fiscal: ReceiptFiscalSample | null;
+}
+
+/** Lo mismo que `FiscalPresenter::receipt()`, más la marca de ejemplo. */
+export interface ReceiptFiscalSample {
+    is_example: boolean;
+    title: string;
+    number: string | null;
+    accepted: boolean;
+    test: boolean;
+    code_label: string;
+    code: string | null;
+    qr: string | null;
+    resolution: string | null;
+    software: string | null;
+    taxes: { label: string; base: number; amount: number }[];
+    payment_form: string | null;
+    payment_means: string[];
+    buyer: { name: string | null; document: string } | null;
 }
 
 export interface PosSample {
@@ -249,11 +270,16 @@ export interface MembershipOverview {
     } | null;
     gateway: { enabled: boolean; support_email: string | null };
     can_manage: boolean;
-    quote: { amount: number; concept: string; starts_at: string; ends_at: string } | null;
+    /** Con una factura por pagar, su saldo (`invoice_number`); si no, el precio del próximo periodo. */
+    quote: { amount: number; concept: string; starts_at: string | null; ends_at: string | null; invoice_number: string | null } | null;
     in_flight: boolean;
     plans: MembershipPlanOption[];
     cycles: { id: number; name: string; months: number; discount_percent: number }[];
     charges: MembershipChargeRow[];
+    /** Sus facturas de membresía, con saldo, notas crédito y la factura electrónica si salió. */
+    invoices: InvoiceRow[];
+    /** Cuando informó su retiro: la membresía termina al vencer y no se renueva. */
+    withdrawn_at: string | null;
 }
 
 export interface SettingsPageProps {

@@ -2,11 +2,13 @@
 
 namespace App\Models;
 
+use App\Models\Scopes\HidePlatformIssuerScope;
 use App\Services\Membership\Entitlement;
 use App\Services\Membership\Entitlements;
 use App\Services\Membership\EntitlementService;
 use App\Services\Membership\MembershipFeatures;
 use App\Services\Payments\PaymentMethodCatalog;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -54,13 +56,15 @@ class Company extends Model
         'name', 'slug', 'legal_name', 'tax_id', 'email', 'phone', 'address', 'city', 'business_category_id', 'logo', 'currency', 'is_active',
         'membership_plan_id', 'billing_cycle_id', 'next_membership_plan_id', 'next_billing_cycle_id',
         'membership_status', 'membership_started_at', 'membership_ends_at', 'grace_ends_at', 'next_charge_at',
-        'auto_renew', 'show_on_landing', 'deactivated_at', 'deactivation_reason', 'signup_id',
+        'auto_renew', 'show_on_landing', 'deactivated_at', 'deactivation_reason', 'signup_id', 'billing_data',
     ];
 
     protected function casts(): array
     {
         return [
             'is_active' => 'boolean',
+            'is_platform_issuer' => 'boolean',
+            'billing_data' => 'array',
             'auto_renew' => 'boolean',
             'show_on_landing' => 'boolean',
             'membership_started_at' => 'datetime',
@@ -68,6 +72,7 @@ class Company extends Model
             'grace_ends_at' => 'datetime',
             'next_charge_at' => 'datetime',
             'deactivated_at' => 'datetime',
+            'membership_withdrawn_at' => 'datetime',
         ];
     }
 
@@ -78,6 +83,9 @@ class Company extends Model
      */
     protected static function booted(): void
     {
+        // El emisor de la plataforma no es una empresa cliente: ver `HidePlatformIssuerScope`.
+        static::addGlobalScope(new HidePlatformIssuerScope);
+
         static::creating(function (Company $company) {
             if (empty($company->slug)) {
                 $company->slug = self::uniqueSlug((string) $company->name);
@@ -86,9 +94,12 @@ class Company extends Model
 
         // Toda empresa nace con sus medios de pago, como toda sede nace con su bodega: una empresa
         // sin «Efectivo» revienta el primer cobro. Cubre Empresas, la contratacion, la carga masiva
-        // y las semillas, que crean empresas por caminos distintos.
+        // y las semillas, que crean empresas por caminos distintos. El emisor de la plataforma no
+        // cobra en caja.
         static::created(function (Company $company) {
-            app(PaymentMethodCatalog::class)->ensureDefaults((int) $company->id);
+            if (! $company->is_platform_issuer) {
+                app(PaymentMethodCatalog::class)->ensureDefaults((int) $company->id);
+            }
         });
 
         // Cambiar de plan cambia lo que la empresa tiene en esta misma peticion.
@@ -160,6 +171,17 @@ class Company extends Model
         return $this->hasOne(CompanyPaymentMethod::class);
     }
 
+    public function membershipInvoices(): HasMany
+    {
+        return $this->hasMany(MembershipInvoice::class)->latest('id');
+    }
+
+    /** Las empresas y tambien el emisor de la plataforma (que el alcance global esconde). */
+    public static function withIssuer(): Builder
+    {
+        return self::query()->withoutGlobalScope(HidePlatformIssuerScope::class);
+    }
+
     public function isSuspended(): bool
     {
         return $this->membership_status === self::MEMBERSHIP_SUSPENDED || $this->membership_status === self::MEMBERSHIP_CANCELLED;
@@ -206,7 +228,7 @@ class Company extends Model
     /**
      * Un `slug` libre a partir del nombre, para la direccion de la tienda.
      */
-    public const RESERVED_SLUGS = ['producto', 'servicio', 'pedido', 'pedidos', 'preview', 'carrito', 'pago', 'registro', 'ingresar', 'salir', 'sede', 'activar', 'categoria', 'ofertas', 'buscar', 'devoluciones', 'menu', 'articulo', 'newsletter'];
+    public const RESERVED_SLUGS = ['producto', 'servicio', 'pedido', 'pedidos', 'preview', 'carrito', 'pago', 'registro', 'ingresar', 'salir', 'sede', 'activar', 'categoria', 'ofertas', 'buscar', 'devoluciones', 'menu', 'articulo', 'newsletter', 'municipios'];
 
     public static function uniqueSlug(string $name, ?int $ignoreId = null): string
     {
@@ -216,7 +238,7 @@ class Company extends Model
 
         // Las rutas fijas de la tienda: una empresa llamada «Carrito» dañaria el enlace `/tienda/{empresa}/{tienda}`.
         while (in_array($slug, self::RESERVED_SLUGS, true)
-            || self::query()->where('slug', $slug)->when($ignoreId, fn ($query) => $query->whereKeyNot($ignoreId))->exists()) {
+            || self::withIssuer()->where('slug', $slug)->when($ignoreId, fn ($query) => $query->whereKeyNot($ignoreId))->exists()) {
             $slug = $base.'-'.$suffix++;
         }
 

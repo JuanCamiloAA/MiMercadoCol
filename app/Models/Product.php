@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Fiscal\VatTreatment;
 use App\Models\Concerns\BelongsToCompany;
 use App\Support\SearchText;
 use Illuminate\Database\Eloquent\Builder;
@@ -67,7 +68,7 @@ class Product extends Model
         'variant_key', 'variant_label', 'variant_sort', 'name', 'general_description', 'sku', 'barcode', 'brand', 'unit',
         'sold_by_weight', 'content_amount', 'content_unit', 'purchase_pack_size', 'reorder_multiplier',
         'cost', 'price', 'wholesale_price',
-        'online_price', 'tax_rate', 'min_stock', 'track_lots', 'allow_negative_stock',
+        'online_price', 'tax_rate', 'vat_treatment', 'min_stock', 'track_lots', 'allow_negative_stock',
         'is_active', 'is_online_visible', 'is_featured', 'description', 'image_path',
         'thumb_path', 'image_url', 'source', 'source_ref',
     ];
@@ -80,6 +81,9 @@ class Product extends Model
             if ($product->isDirty(['name', 'brand']) || $product->search_name === null) {
                 $product->search_name = mb_substr(SearchText::key($product->name.' '.$product->brand), 0, 255);
             }
+
+            // Tarifa y tratamiento nunca se contradicen, entre por donde entre el articulo.
+            VatTreatment::apply($product);
         });
     }
 

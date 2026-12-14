@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\CustomerReturn;
+use App\Models\FiscalDocument;
+use App\Models\FiscalProfile;
 use App\Models\Register;
 use App\Models\Sale;
 use App\Models\SaleItem;
@@ -28,6 +30,19 @@ use Inertia\Response;
  */
 class SaleController extends Controller
 {
+    /**
+     * El filtro por el documento electronico de la venta (solo con el modulo encendido).
+     *
+     * @var array<string, array{label: string, statuses: list<string>}>
+     */
+    public const FISCAL_FILTERS = [
+        'accepted' => ['label' => 'Documento aceptado', 'statuses' => [FiscalDocument::STATUS_ACCEPTED]],
+        'open' => ['label' => 'Documento en proceso', 'statuses' => FiscalDocument::OPEN_STATUSES],
+        'rejected' => ['label' => 'Documento rechazado', 'statuses' => [FiscalDocument::STATUS_REJECTED]],
+        'failed' => ['label' => 'Documento con fallas', 'statuses' => [FiscalDocument::STATUS_FAILED]],
+        'none' => ['label' => 'Sin documento', 'statuses' => []],
+    ];
+
     public function __construct(protected SettingsService $settings) {}
 
     public function index(Request $request): Response
@@ -43,7 +58,10 @@ class SaleController extends Controller
             'user' => $request->string('user')->toString(),
             'from' => $request->string('from')->toString(),
             'to' => $request->string('to')->toString(),
+            'fiscal' => in_array($request->string('fiscal')->toString(), array_keys(self::FISCAL_FILTERS), true) ? $request->string('fiscal')->toString() : '',
         ];
+        $einvoicing = FiscalProfile::query()->withoutGlobalScopes()->where('company_id', $companyId)->value('status');
+        $showFiscal = $einvoicing !== null && $einvoicing !== FiscalProfile::STATUS_OFF;
 
         // Sin rango elegido se muestra la ultima semana: lo de hoy sale de primero y aun asi
         // se alcanza a ver lo de ayer sin tener que escribir fechas.
@@ -68,10 +86,14 @@ class SaleController extends Controller
             ->when($filters['register'], fn ($query, $register) => $query->whereHas(
                 'session',
                 fn ($session) => $session->where('register_id', (int) $register)
-            ));
+            ))
+            ->when($showFiscal && $filters['fiscal'] !== '', fn ($query) => $filters['fiscal'] === 'none'
+                ? $query->whereDoesntHave('fiscalDocument')
+                : $query->whereHas('fiscalDocument', fn ($document) => $document->whereIn('status', self::FISCAL_FILTERS[$filters['fiscal']]['statuses'])));
 
         $sales = (clone $base)
             ->with(['customer:id,name', 'user:id,name,last_name', 'seller:id,first_name,last_name', 'session:id,register_id', 'session.register:id,name'])
+            ->when($showFiscal, fn ($query) => $query->with('fiscalDocument:id,sale_id,document_type,full_number,status,is_test,environment,cufe,pdf_path,xml_path,uuid,issued_at,validated_at,last_error'))
             ->withCount('items')
             ->orderByDesc('sold_at')
             ->orderByDesc('id')
@@ -93,11 +115,16 @@ class SaleController extends Controller
                 'total' => $sale->total,
                 'due_total' => $sale->due_total,
                 'sold_at' => $sale->sold_at->toIso8601String(),
+                'fiscal' => $showFiscal && $sale->fiscalDocument ? $sale->fiscalDocument->summary() : null,
             ]);
 
         return Inertia::render('Sales/Index', [
             'sales' => $sales,
             'filters' => $filters,
+            // Con el modulo distinto de «Apagada», el filtro por estado del documento.
+            'fiscalFilters' => $showFiscal
+                ? collect(self::FISCAL_FILTERS)->map(fn (array $filter, string $key) => ['value' => $key, 'label' => $filter['label']])->values()->all()
+                : [],
             'metrics' => $this->metrics(clone $base),
             'registers' => Register::query()
                 ->where('company_id', $companyId)
@@ -213,7 +240,35 @@ class SaleController extends Controller
                 && ! $sale->isCancelled()
                 && $sale->status !== Sale::STATUS_REFUNDED,
             'canPrint' => $request->user()->can('pos.sale.view'),
+            'fiscal' => $this->fiscalCard($sale),
         ]);
+    }
+
+    /**
+     * La tarjeta «Documento electrónico»: nula con el modulo apagado o si la venta no tiene
+     * documento. Lleva las notas que lo corrigen (la anulacion es una nota).
+     *
+     * @return array<string, mixed>|null
+     */
+    protected function fiscalCard(Sale $sale): ?array
+    {
+        $status = FiscalProfile::query()->withoutGlobalScopes()->where('company_id', $sale->company_id)->value('status');
+
+        if ($status === null || $status === FiscalProfile::STATUS_OFF) {
+            return null;
+        }
+
+        $document = $sale->fiscalDocument()->with('corrections')->first();
+
+        return [
+            'document' => $document ? [
+                ...$document->summary(),
+                'buyer_name' => $document->isFinalConsumer() ? 'Consumidor final' : ($document->buyer['name'] ?? null),
+                'can_email' => ! $document->is_test && ! $document->isFinalConsumer() && $document->isAccepted()
+                    && filter_var($document->buyer['email'] ?? '', FILTER_VALIDATE_EMAIL) !== false,
+            ] : null,
+            'notes' => $document ? $document->corrections->map(fn (FiscalDocument $note) => $note->summary())->values()->all() : [],
+        ];
     }
 
     /**

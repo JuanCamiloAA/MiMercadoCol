@@ -16,14 +16,47 @@ class Customer extends Authenticatable implements AuthenticatableContract
 {
     use BelongsToCompany, HasFactory, Notifiable;
 
-    /** @var list<string> */
-    public const DOCUMENT_TYPES = ['CC', 'CE', 'NIT', 'PA'];
+    /**
+     * Las claves son las de `DianCatalog::ID_TYPES`: la clave se guarda, el codigo DIAN lo pone el
+     * catalogo. Las cuatro de siempre van primero.
+     *
+     * @var list<string>
+     */
+    public const DOCUMENT_TYPES = ['CC', 'CE', 'NIT', 'PA', 'TI', 'RC', 'TE', 'DIE', 'NITE', 'NUIP', 'PEP', 'PPT'];
+
+    /** @var array<string, string> */
+    public const DOCUMENT_TYPE_LABELS = [
+        'CC' => 'Cédula de ciudadanía',
+        'CE' => 'Cédula de extranjería',
+        'NIT' => 'NIT',
+        'PA' => 'Pasaporte',
+        'TI' => 'Tarjeta de identidad',
+        'RC' => 'Registro civil',
+        'TE' => 'Tarjeta de extranjería',
+        'DIE' => 'Documento de identificación extranjero',
+        'NITE' => 'NIT de otro país',
+        'NUIP' => 'NUIP',
+        'PEP' => 'Permiso especial de permanencia',
+        'PPT' => 'Permiso por protección temporal',
+    ];
 
     protected $fillable = [
         'company_id', 'preferred_store_id', 'document_type', 'document_number', 'name', 'business_name', 'email', 'phone',
         'address', 'neighborhood', 'delivery_notes', 'credit_limit', 'credit_term_days', 'payment_term_id',
         'credit_enabled', 'credit_blocked', 'blocked_reason', 'is_online_user', 'accepted_terms_at', 'password', 'is_active',
+        'check_digit', 'person_type', 'first_names', 'last_names', 'vat_responsible', 'responsibilities',
+        'municipality_code', 'postal_code', 'invoice_email',
     ];
+
+    /**
+     * Opciones para los selectores, con su nombre largo.
+     *
+     * @return list<array{value: string, label: string}>
+     */
+    public static function documentTypeOptions(): array
+    {
+        return array_map(fn (string $type) => ['value' => $type, 'label' => self::DOCUMENT_TYPE_LABELS[$type] ?? $type], self::DOCUMENT_TYPES);
+    }
 
     /** @var list<string> */
     protected $hidden = ['password', 'remember_token'];
@@ -40,7 +73,14 @@ class Customer extends Authenticatable implements AuthenticatableContract
             'is_online_user' => 'boolean',
             'is_active' => 'boolean',
             'accepted_terms_at' => 'datetime',
+            'vat_responsible' => 'boolean',
+            'responsibilities' => 'array',
         ];
+    }
+
+    public function municipality(): BelongsTo
+    {
+        return $this->belongsTo(DaneMunicipality::class, 'municipality_code', 'code');
     }
 
     public function paymentTerm(): BelongsTo

@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Services;
 
+use App\Fiscal\VatTreatment;
 use App\Models\Product;
 use App\Models\Service;
 use App\Models\ServiceImage;
@@ -79,6 +80,7 @@ class StoreServiceRequest extends FormRequest
             'online_price' => ['nullable', 'integer', 'min:1'],
             'cost' => ['nullable', 'integer', 'min:0'],
             'tax_rate' => ['required', 'numeric', Rule::in(Product::TAX_RATES)],
+            'vat_treatment' => VatTreatment::rule(),
             'pricing_mode' => ['required', Rule::in([Service::PRICING_BUNDLED, Service::PRICING_ITEMIZED])],
             'is_active' => ['boolean'],
             'is_online_visible' => ['boolean'],
@@ -121,6 +123,7 @@ class StoreServiceRequest extends FormRequest
     public function after(): array
     {
         return [
+            fn (Validator $validator) => VatTreatment::check($validator, $this->input('tax_rate'), $this->input('vat_treatment')),
             fn (Validator $validator) => app(CatalogImages::class)->check(
                 $validator,
                 (int) TenantContext::activeCompanyId(),

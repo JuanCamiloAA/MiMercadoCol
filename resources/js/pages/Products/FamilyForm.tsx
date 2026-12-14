@@ -3,6 +3,7 @@ import { ArrowLeftIcon, CaretDownIcon, CaretRightIcon, PlusIcon, StarIcon, Trash
 import { type FormEvent, type KeyboardEvent, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { ImageGalleryField } from '@/components/catalog/ImageGalleryField';
+import { type VatOption, VatSelect } from '@/components/catalog/VatSelect';
 import { Button, ButtonLink } from '@/components/ui/Button';
 import { Card, CardHeader } from '@/components/ui/Card';
 import { Checkbox, Input, Select, Textarea } from '@/components/ui/Field';
@@ -52,6 +53,7 @@ interface Props {
         brand: string | null;
         supplier_id: number | null;
         tax_rate: number;
+        vat_treatment: string;
         general_description: string | null;
         description: string | null;
         attribute_1_id: number | null;
@@ -71,7 +73,7 @@ interface Props {
     stores: SelectOption[];
     units: SelectOption[];
     contentUnits: SelectOption[];
-    taxRates: SelectOption[];
+    vatOptions: VatOption[];
     canManageAttributes: boolean;
     canViewCost: boolean;
     canEditPrice: boolean;
@@ -198,6 +200,7 @@ export default function FamilyForm(props: Props) {
         brand: family.brand ?? '',
         supplier_id: family.supplier_id ? String(family.supplier_id) : '',
         tax_rate: String(family.tax_rate ?? 19),
+        vat_treatment: family.vat_treatment ?? 'taxed',
         general_description: family.general_description ?? '',
         description: family.description ?? '',
         is_active: family.is_active,
@@ -575,7 +578,13 @@ export default function FamilyForm(props: Props) {
                                 onChange={(event) => setCommon({ ...common, supplier_id: event.target.value })}
                                 error={errors.supplier_id}
                             />
-                            <Select label="IVA" options={props.taxRates} value={common.tax_rate} onChange={(event) => setCommon({ ...common, tax_rate: event.target.value })} error={errors.tax_rate} />
+                            <VatSelect
+                                options={props.vatOptions}
+                                rate={common.tax_rate}
+                                treatment={common.vat_treatment}
+                                onChange={(value) => setCommon({ ...common, tax_rate: String(value.tax_rate), vat_treatment: value.vat_treatment })}
+                                error={errors.tax_rate ?? errors.vat_treatment}
+                            />
                             <Textarea
                                 label="Descripción"
                                 rows={3}

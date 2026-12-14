@@ -2,11 +2,13 @@
 
 namespace App\Http\Controllers\Pos;
 
+use App\Fiscal\DianCatalog;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StorePosSaleRequest;
 use App\Models\Category;
 use App\Models\Customer;
 use App\Models\Employee;
+use App\Models\FiscalDocument;
 use App\Models\PaymentTransaction;
 use App\Models\Product;
 use App\Models\ProductFamily;
@@ -15,6 +17,9 @@ use App\Models\Sale;
 use App\Models\SalePayment;
 use App\Models\Service;
 use App\Models\Store;
+use App\Services\Fiscal\FiscalActivation;
+use App\Services\Fiscal\FiscalDocumentPolicy;
+use App\Services\Fiscal\FiscalDocumentService;
 use App\Services\Payments\PaymentMethodAvailability;
 use App\Services\PosCustomerPresenter;
 use App\Services\PromotionService;
@@ -131,6 +136,8 @@ class SaleController extends Controller
                 ->value('reference'),
             // Como se reparte la pantalla (Ajustes > Caja). Solo esta pantalla lo usa.
             'posLayout' => $this->posLayout($companyId),
+            // Facturacion electronica: nulo si la empresa no emite, y la caja no pinta nada fiscal.
+            'einvoicePos' => $this->einvoicePos($companyId, $user),
         ]);
     }
 
@@ -158,6 +165,32 @@ class SaleController extends Controller
             'rail' => $settings['pos.rail'] ?? $defaults['pos.rail'],
             'shortcuts' => $shortcuts,
             'sounds' => (bool) ($settings['pos.sounds'] ?? false),
+        ];
+    }
+
+    /**
+     * Lo que la caja necesita de la facturacion electronica. El tope en pesos solo sirve para avisar:
+     * quien decide el documento es `FiscalDocumentPolicy` al guardar la venta.
+     *
+     * @return array<string, mixed>|null
+     */
+    protected function einvoicePos(int $companyId, \App\Models\User $user): ?array
+    {
+        if (! app(FiscalActivation::class)->emits($companyId)) {
+            return null;
+        }
+
+        $canEdit = $user->can('pos.sale.fiscal_buyer');
+        $catalog = DianCatalog::forScreens();
+
+        return [
+            'threshold' => app(FiscalDocumentPolicy::class)->thresholdAmount($companyId),
+            'wait_seconds' => max(0, min(15, (int) $this->settings->get($companyId, 'einvoicing.pos_wait_seconds'))),
+            'can_edit_buyer' => $canEdit,
+            // Las listas del dialogo «Datos de facturación»: la caja no tiene ninguna escrita.
+            'document_types' => Customer::documentTypeOptions(),
+            'person_types' => $catalog['person_types'],
+            'responsibilities' => $catalog['responsibilities'],
         ];
     }
 
@@ -323,7 +356,9 @@ class SaleController extends Controller
         $height = 150 + ($sale->items->count() * 12) + ($sale->payments->count() * 8)
             + (count($receipt['header']) * 10)
             + ($data['logo'] ? 66 : 0)
-            + ($receipt['code'] === 'qr' ? 72 : ($receipt['code'] === 'barcode' ? 38 : 0));
+            + ($receipt['code'] === 'qr' ? 72 : ($receipt['code'] === 'barcode' ? 38 : 0))
+            // El bloque del documento electronico: titulo, CUFE, QR, resolucion e IVA por tarifa.
+            + ($data['fiscal'] ? 120 + (count($data['fiscal']['taxes']) * 10) + ($data['fiscal']['qr'] ? 72 : 0) : 0);
 
         // 80 mm = 226,77 pt; 58 mm = 164,41 pt.
         $width = round($receipt['paper_width'] * 72 / 25.4, 2);
@@ -331,6 +366,24 @@ class SaleController extends Controller
         $pdf = Pdf::loadView('pdf.receipt', $data)->setPaper([0, 0, $width, $height]);
 
         return $pdf->stream("tiquete-{$sale->number}.pdf");
+    }
+
+    /**
+     * El documento electronico de una venta, para el dialogo de despues de cobrar. Solo lee: la
+     * caja pregunta cada segundo hasta `einvoicing.pos_wait_seconds` y nunca dispara un envio.
+     */
+    public function fiscal(Sale $sale, FiscalDocumentService $documents): JsonResponse
+    {
+        $this->authorizeCompany($sale);
+
+        $document = $documents->documentFor($sale);
+
+        return response()->json([
+            'document' => $document ? [
+                ...$document->summary(),
+                'settled' => ! in_array($document->status, FiscalDocument::OPEN_STATUSES, true),
+            ] : null,
+        ]);
     }
 
     /**

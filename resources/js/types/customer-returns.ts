@@ -1,4 +1,6 @@
-export type CustomerReturnStatus = 'requested' | 'approved' | 'received' | 'resolved' | 'rejected' | 'cancelled';
+import type { FiscalSummary } from '@/lib/einvoicing';
+
+export type CustomerReturnStatus ='requested' | 'approved' | 'received' | 'resolved' | 'rejected' | 'cancelled';
 
 export type Disposition = 'restock' | 'waste' | 'none';
 
@@ -67,6 +69,8 @@ export interface CustomerReturnDetail {
     customer: { id: number; name: string; document: string | null; email: string | null; phone: string | null; store_credit: number; generic: boolean } | null;
     refund_sale: { id: number; number: string } | null;
     exchange_sale: { id: number; number: string } | null;
+    /** La nota crédito o el ajuste del POS de la venta en negativo; null con la facturación apagada. */
+    fiscal_note: FiscalSummary | null;
     timeline: { label: string; at: string; by: string | null }[];
     items: CustomerReturnItemRow[];
 }

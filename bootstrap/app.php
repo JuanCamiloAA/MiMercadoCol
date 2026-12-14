@@ -9,10 +9,12 @@ use App\Http\Middleware\EnsureSuperAdmin;
 use App\Http\Middleware\EnsureUserBelongsToCompany;
 use App\Http\Middleware\ForcePasswordChange;
 use App\Http\Middleware\HandleInertiaRequests;
+use App\Http\Middleware\UsePlatformIssuer;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets;
+use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -35,7 +37,7 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware) {
         // Los eventos de la pasarela no traen token CSRF: los protege su firma.
-        $middleware->validateCsrfTokens(except: ['webhooks/wompi', 'webhooks/pagos/*']);
+        $middleware->validateCsrfTokens(except: ['webhooks/wompi', 'webhooks/pagos/*', 'webhooks/facturacion/*']);
 
         $middleware->web(append: [
             HandleInertiaRequests::class,
@@ -51,7 +53,11 @@ return Application::configure(basePath: dirname(__DIR__))
             'company.selected' => EnsureCompanySelected::class,
             'membership.active' => EnsureMembershipActive::class,
             'storefront.available' => EnsureStorefrontAvailable::class,
+            'platform.issuer' => UsePlatformIssuer::class,
         ]);
+
+        // El emisor de la plataforma tiene que estar activo antes de buscar `{account}` o `{document}`.
+        $middleware->prependToPriorityList(SubstituteBindings::class, UsePlatformIssuer::class);
     })
     ->withExceptions(function (Exceptions $exceptions) {
         // Lo que nunca se guarda en sesion como «old input» cuando una validacion falla: datos

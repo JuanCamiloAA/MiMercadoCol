@@ -8,6 +8,8 @@ use App\Http\Requests\CustomerReturns\ResolveCustomerReturnRequest;
 use App\Http\Requests\CustomerReturns\StoreCustomerReturnRequest;
 use App\Models\CustomerReturn;
 use App\Models\CustomerReturnItem;
+use App\Models\FiscalDocument;
+use App\Models\FiscalProfile;
 use App\Models\Sale;
 use App\Models\SalePayment;
 use App\Models\Store;
@@ -198,6 +200,7 @@ class CustomerReturnController extends Controller
                 ] : null,
                 'refund_sale' => $return->refundSale ? ['id' => $return->refundSale->id, 'number' => $return->refundSale->number] : null,
                 'exchange_sale' => $return->exchangeSale ? ['id' => $return->exchangeSale->id, 'number' => $return->exchangeSale->number] : null,
+                'fiscal_note' => $this->fiscalNote($return),
                 'timeline' => $this->timeline($return),
                 'items' => $return->items->map(fn (CustomerReturnItem $item) => [
                     'id' => $item->id,
@@ -230,6 +233,35 @@ class CustomerReturnController extends Controller
             // Devolver en efectivo solo con una caja abierta en esa sede: la plata tiene que salir de algun cajon.
             'hasCashSession' => $session !== null,
         ]);
+    }
+
+    /**
+     * La nota (credito o ajuste del POS) de la venta en negativo que dejo la devolucion. Con la
+     * facturacion apagada no se manda nada, aunque haya notas de cuando estaba encendida.
+     *
+     * @return array<string, mixed>|null
+     */
+    protected function fiscalNote(CustomerReturn $return): ?array
+    {
+        if ($return->refund_sale_id === null) {
+            return null;
+        }
+
+        $status = FiscalProfile::query()->withoutGlobalScopes()->where('company_id', $return->company_id)->value('status');
+
+        if ($status === null || $status === FiscalProfile::STATUS_OFF) {
+            return null;
+        }
+
+        $note = FiscalDocument::query()->withoutGlobalScopes()
+            ->where('company_id', $return->company_id)
+            ->where('sale_id', $return->refund_sale_id)
+            ->whereIn('document_type', [FiscalDocument::TYPE_CREDIT_NOTE, FiscalDocument::TYPE_POS_ADJUSTMENT])
+            ->where('is_test', false)
+            ->latest('id')
+            ->first();
+
+        return $note?->summary();
     }
 
     public function approve(Request $request, CustomerReturn $customerReturn): RedirectResponse

@@ -7,6 +7,7 @@ import { Badge, PageHeader, SearchInput } from '@/components/ui/Misc';
 import { EmptyState, Pagination, Table, TBody, TD, TH, THead, TR } from '@/components/ui/Table';
 import { useFilters } from '@/hooks/use-filters';
 import AppLayout from '@/layouts/AppLayout';
+import { DOCUMENT_STATUS_TONE, type FiscalSummary } from '@/lib/einvoicing';
 import { dateTime, money, number } from '@/lib/format';
 import type { BadgeTone } from '@/components/ui/Misc';
 import type { Paginated, SelectOption } from '@/types';
@@ -26,6 +27,8 @@ interface SaleRow {
     total: number;
     due_total: number;
     sold_at: string;
+    /** El documento electrónico; nulo sin documento o con el módulo apagado. */
+    fiscal: FiscalSummary | null;
 }
 
 interface SalesIndexProps {
@@ -38,10 +41,13 @@ interface SalesIndexProps {
         user: string;
         from: string;
         to: string;
+        fiscal: string;
     };
     metrics: { count: number; total: number; average: number; due: number };
     registers: SelectOption[];
     cashiers: SelectOption[];
+    /** Vacío con el módulo apagado: entonces no hay columna ni filtro. */
+    fiscalFilters: SelectOption[];
 }
 
 const STATUS_TONES: Record<string, BadgeTone> = {
@@ -51,12 +57,13 @@ const STATUS_TONES: Record<string, BadgeTone> = {
     refunded: 'info',
 };
 
-export default function SalesIndex({ sales, filters: initialFilters, metrics, registers, cashiers }: SalesIndexProps) {
+export default function SalesIndex({ sales, filters: initialFilters, metrics, registers, cashiers, fiscalFilters }: SalesIndexProps) {
     const { filters, update } = useFilters('sales.index', initialFilters);
+    const showFiscal = fiscalFilters.length > 0;
 
     // El rango de fechas no se limpia: siempre hay uno, y dejarlo vacio mostraria datos que
     // no corresponden con lo que dicen las casillas.
-    const narrowed = ['search', 'status', 'channel', 'register', 'user'] as const;
+    const narrowed = ['search', 'status', 'channel', 'register', 'user', 'fiscal'] as const;
     const hasActive = narrowed.some((key) => filters[key] !== '');
     const clear = () => narrowed.forEach((key) => update(key, ''));
 
@@ -119,6 +126,14 @@ export default function SalesIndex({ sales, filters: initialFilters, metrics, re
                             onChange={(event) => update('user', event.target.value)}
                         />
                     )}
+                    {showFiscal && (
+                        <Select
+                            options={fiscalFilters}
+                            placeholder="Cualquier documento"
+                            value={filters.fiscal}
+                            onChange={(event) => update('fiscal', event.target.value)}
+                        />
+                    )}
                     {hasActive && (
                         <div className="flex items-start">
                             <Button variant="ghost" onClick={clear}>
@@ -148,6 +163,7 @@ export default function SalesIndex({ sales, filters: initialFilters, metrics, re
                                 <TH align="center">Origen</TH>
                                 <TH align="right">Total</TH>
                                 <TH align="center">Estado</TH>
+                                {showFiscal && <TH>Documento</TH>}
                             </TR>
                         </THead>
                         <TBody>
@@ -185,6 +201,20 @@ export default function SalesIndex({ sales, filters: initialFilters, metrics, re
                                     <TD align="center">
                                         <Badge tone={STATUS_TONES[sale.status] ?? 'neutral'}>{sale.status_label}</Badge>
                                     </TD>
+                                    {showFiscal && (
+                                        <TD>
+                                            {sale.fiscal ? (
+                                                <>
+                                                    <p className="font-mono text-[0.78125rem]">
+                                                        {sale.fiscal.type_short} {sale.fiscal.full_number ?? ''}
+                                                    </p>
+                                                    <Badge tone={DOCUMENT_STATUS_TONE[sale.fiscal.status] ?? 'neutral'}>{sale.fiscal.status_label}</Badge>
+                                                </>
+                                            ) : (
+                                                <span className="text-[0.75rem] text-[var(--muted)]">Sin documento</span>
+                                            )}
+                                        </TD>
+                                    )}
                                 </TR>
                             ))}
                         </TBody>

@@ -111,7 +111,7 @@ class Order extends Model
         'company_id', 'store_id', 'warehouse_id', 'customer_id', 'number', 'channel', 'status', 'payment_method', 'payment_method_id',
         'payment_status', 'delivery_address', 'delivery_notes', 'delivery_slot_start', 'delivery_slot_end',
         'courier_user_id', 'subtotal', 'delivery_fee', 'discount_total', 'tax_total', 'total',
-        'sale_id', 'placed_at', 'delivered_at', 'cancel_reason', 'store_credit_amount',
+        'sale_id', 'placed_at', 'delivered_at', 'cancel_reason', 'store_credit_amount', 'invoice_data',
     ];
 
     protected function casts(): array
@@ -127,6 +127,7 @@ class Order extends Model
             'tax_total' => 'integer',
             'total' => 'integer',
             'store_credit_amount' => 'integer',
+            'invoice_data' => 'array',
         ];
     }
 

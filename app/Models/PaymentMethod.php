@@ -129,6 +129,7 @@ class PaymentMethod extends Model
     protected $fillable = [
         'company_id', 'name', 'kind', 'system_key', 'gateway_account_id', 'is_system', 'icon', 'display',
         'requires_reference', 'reference_label', 'fee_percent', 'fee_fixed', 'sort_order', 'is_active', 'availability',
+        'dian_means_code',
     ];
 
     protected function casts(): array

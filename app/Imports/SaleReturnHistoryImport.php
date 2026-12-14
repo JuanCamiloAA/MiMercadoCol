@@ -199,6 +199,8 @@ class SaleReturnHistoryImport extends DocumentImport
                 'legacy_number' => $legacy,
                 'payment_method_id' => $methodId,
                 'note' => trim("Devolución importada del sistema anterior ({$legacy}) de la venta {$saleNumber}. ".($reason ?? '')),
+                // Lo que paso en el sistema anterior no emite nota electronica aqui.
+                'einvoice' => false,
             ],
         );
 

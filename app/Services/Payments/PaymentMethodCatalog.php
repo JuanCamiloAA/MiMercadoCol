@@ -22,6 +22,8 @@ class PaymentMethodCatalog
         'cash' => [
             'name' => 'Efectivo', 'kind' => PaymentMethod::KIND_CASH, 'is_system' => true, 'sort_order' => 10,
             'availability' => ['channels' => [PaymentMethod::CHANNEL_POS]],
+            // El medio DIAN solo de fabrica donde no hay duda: efectivo y transferencia.
+            'dian_means_code' => '10',
         ],
         'card' => [
             'name' => 'Tarjeta (datáfono)', 'kind' => PaymentMethod::KIND_CARD, 'is_system' => false, 'sort_order' => 20,
@@ -32,6 +34,7 @@ class PaymentMethodCatalog
             'name' => 'Transferencia', 'kind' => PaymentMethod::KIND_TRANSFER, 'is_system' => false, 'sort_order' => 30,
             'availability' => ['channels' => [PaymentMethod::CHANNEL_POS]],
             'reference_label' => 'Referencia de la transferencia',
+            'dian_means_code' => '47',
         ],
         'credit' => [
             'name' => 'Crédito', 'kind' => PaymentMethod::KIND_CREDIT, 'is_system' => false, 'sort_order' => 40,
@@ -40,6 +43,7 @@ class PaymentMethodCatalog
         'cash_on_delivery' => [
             'name' => 'Efectivo al recibir', 'kind' => PaymentMethod::KIND_CASH, 'is_system' => false, 'sort_order' => 50,
             'availability' => ['channels' => [PaymentMethod::CHANNEL_ONLINE]],
+            'dian_means_code' => '10',
         ],
         'card_on_delivery' => [
             'name' => 'Datáfono al recibir', 'kind' => PaymentMethod::KIND_CARD, 'is_system' => false, 'sort_order' => 60,

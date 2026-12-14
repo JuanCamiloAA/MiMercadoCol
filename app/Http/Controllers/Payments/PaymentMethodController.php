@@ -2,10 +2,12 @@
 
 namespace App\Http\Controllers\Payments;
 
+use App\Fiscal\DianCatalog;
 use App\Http\Controllers\Concerns\AuthorizesCompanyRecords;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Payments\ReorderPaymentMethodsRequest;
 use App\Http\Requests\Payments\StorePaymentMethodRequest;
+use App\Http\Requests\Payments\UpdatePaymentMethodDianRequest;
 use App\Http\Requests\Payments\UpdatePaymentMethodRequest;
 use App\Models\Order;
 use App\Models\PaymentGatewayAccount;
@@ -49,9 +51,11 @@ class PaymentMethodController extends Controller
             ->selectRaw('payment_method_id, COUNT(*) as total')
             ->pluck('total', 'payment_method_id');
 
-        $methods = PaymentMethod::query()->with('gatewayAccount')->ordered()->get()
-            // El cambio por devolucion no se configura: lo arma la devolucion y nunca se muestra.
-            ->reject(fn (PaymentMethod $method) => $method->kind === PaymentMethod::KIND_EXCHANGE);
+        $all = PaymentMethod::query()->with('gatewayAccount')->ordered()->get();
+        // El cambio por devolucion no se configura: lo arma la devolucion y nunca se muestra. Solo
+        // su medio DIAN se edita, aparte.
+        $methods = $all->reject(fn (PaymentMethod $method) => $method->kind === PaymentMethod::KIND_EXCHANGE);
+        $exchange = $all->first(fn (PaymentMethod $method) => $method->kind === PaymentMethod::KIND_EXCHANGE);
 
         return Inertia::render('PaymentMethods/Index', [
             'methods' => $methods->map(fn (PaymentMethod $method) => [
@@ -77,6 +81,7 @@ class PaymentMethodController extends Controller
                 'fee_percent' => (float) $method->fee_percent,
                 'fee_fixed' => (int) $method->fee_fixed,
                 'is_active' => (bool) $method->is_active,
+                'dian_means_code' => $method->dian_means_code,
                 'availability' => (object) ($method->availability ?? []),
                 'used' => (int) ($usage[$method->id] ?? 0),
                 // Lo que impide que aparezca, aunque las reglas digan que si (la cuenta apagada...).
@@ -109,6 +114,8 @@ class PaymentMethodController extends Controller
                 ])->values(),
             'icons' => PaymentMethod::ICONS,
             'groupLabels' => PaymentMethod::GROUP_LABELS,
+            'paymentMeans' => DianCatalog::forScreens()['payment_means'],
+            'exchange' => $exchange ? ['id' => $exchange->id, 'name' => $exchange->name, 'dian_means_code' => $exchange->dian_means_code] : null,
         ]);
     }
 
@@ -138,6 +145,17 @@ class PaymentMethodController extends Controller
         $this->catalog->forget((int) $method->company_id);
 
         return back()->with('success', "«{$method->name}» quedó guardado.");
+    }
+
+    /** Solo el medio DIAN: tambien el del cambio por devolucion, que no se edita de otra forma. */
+    public function dian(UpdatePaymentMethodDianRequest $request, PaymentMethod $method): RedirectResponse
+    {
+        $this->authorizeCompany($method);
+
+        $method->update(['dian_means_code' => $request->validated('dian_means_code') ?: null]);
+        $this->catalog->forget((int) $method->company_id);
+
+        return back()->with('success', "El medio DIAN de «{$method->name}» quedó guardado.");
     }
 
     /** Encender o apagar. Apagado no aparece en ningun lado; sus ventas pasadas no cambian. */

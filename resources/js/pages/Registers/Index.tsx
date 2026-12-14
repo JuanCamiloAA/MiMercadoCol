@@ -8,6 +8,7 @@ import { ConfirmDialog, Modal } from '@/components/ui/Modal';
 import { Badge, PageHeader } from '@/components/ui/Misc';
 import { EmptyState, Table, TBody, TD, TH, THead, TR } from '@/components/ui/Table';
 import AppLayout from '@/layouts/AppLayout';
+import { useEInvoicing } from '@/lib/einvoicing';
 import { dateTime, money, time } from '@/lib/format';
 import { usePermission } from '@/lib/permissions';
 
@@ -17,6 +18,8 @@ interface RegisterRow {
     code: string;
     store: { id: number; name: string } | null;
     is_active: boolean;
+    terminal_code: string | null;
+    terminal_location: string | null;
     open_session: { id: number; cashier: string | null; opened_at: string } | null;
 }
 
@@ -40,6 +43,7 @@ interface RegistersIndexProps {
 
 export default function RegistersIndex({ registers, recentSessions, stores }: RegistersIndexProps) {
     const { can } = usePermission();
+    const einvoicing = useEInvoicing();
     const [editing, setEditing] = useState<RegisterRow | null>(null);
     const [creating, setCreating] = useState(false);
     const [toDelete, setToDelete] = useState<RegisterRow | null>(null);
@@ -50,10 +54,24 @@ export default function RegistersIndex({ registers, recentSessions, stores }: Re
         name: '',
         code: '',
         is_active: true as boolean,
+        terminal_code: '',
+        terminal_location: '',
+    });
+
+    // Con el módulo apagado no viajan los datos fiscales: así no se borra lo que la caja ya tenía.
+    form.transform((data) => {
+        if (einvoicing.visible) {
+            return data;
+        }
+
+        const { terminal_code, terminal_location, ...rest } = data;
+        void [terminal_code, terminal_location];
+
+        return rest as typeof data;
     });
 
     const openCreate = () => {
-        form.setData({ store_id: stores[0]?.value ?? 0, name: '', code: '', is_active: true });
+        form.setData({ store_id: stores[0]?.value ?? 0, name: '', code: '', is_active: true, terminal_code: '', terminal_location: '' });
         form.clearErrors();
         setCreating(true);
     };
@@ -64,6 +82,8 @@ export default function RegistersIndex({ registers, recentSessions, stores }: Re
             name: register.name,
             code: register.code,
             is_active: register.is_active,
+            terminal_code: register.terminal_code ?? '',
+            terminal_location: register.terminal_location ?? '',
         });
         form.clearErrors();
         setEditing(register);
@@ -277,6 +297,26 @@ export default function RegistersIndex({ registers, recentSessions, stores }: Re
                         error={form.errors.code}
                         hint="Es el prefijo del número de tiquete. Por ejemplo C1 genera C1-000482."
                     />
+                    {einvoicing.visible && (
+                        <>
+                            <Input
+                                label="Identificación de la caja"
+                                maxLength={30}
+                                value={form.data.terminal_code}
+                                onChange={(event) => form.setData('terminal_code', event.target.value)}
+                                error={form.errors.terminal_code}
+                                hint="Placa o serial del equipo. Va en el documento POS electrónico; si la dejas vacía, se usa el código."
+                            />
+                            <Input
+                                label="Ubicación de la caja"
+                                maxLength={120}
+                                value={form.data.terminal_location}
+                                onChange={(event) => form.setData('terminal_location', event.target.value)}
+                                error={form.errors.terminal_location}
+                                hint="Dónde está dentro de la sede. Por ejemplo, «Entrada principal»."
+                            />
+                        </>
+                    )}
                     <Checkbox label="Caja activa" checked={form.data.is_active} onChange={(event) => form.setData('is_active', event.target.checked)} />
                 </form>
             </Modal>

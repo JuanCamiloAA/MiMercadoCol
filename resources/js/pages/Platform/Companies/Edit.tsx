@@ -1,12 +1,14 @@
 import { router, useForm, usePage } from '@inertiajs/react';
-import { ArrowLeftIcon, CreditCardIcon, PowerIcon, SignInIcon } from '@phosphor-icons/react';
+import { ArrowLeftIcon, CreditCardIcon, CurrencyDollarIcon, PowerIcon, ReceiptIcon, SignInIcon } from '@phosphor-icons/react';
 import { type FormEvent, useEffect, useState } from 'react';
 import { toast } from 'sonner';
+import { ChargeDialog, PaymentDialog } from '@/components/platform/membership-billing/dialogs';
+import { BillingDataCard, InvoiceTable, NoInvoices } from '@/components/platform/membership-billing/parts';
+import type { BillingDataProps, BillingOptions, ChargeRow, CompanyContext, InvoiceRow } from '@/components/platform/membership-billing/types';
 import { Button, ButtonLink } from '@/components/ui/Button';
 import { Card, CardHeader } from '@/components/ui/Card';
 import { Checkbox, Input, Select, Textarea } from '@/components/ui/Field';
 import { Badge, PageHeader, Tabs } from '@/components/ui/Misc';
-import { Modal } from '@/components/ui/Modal';
 import { EmptyState, Table, TBody, TD, TH, THead, TR } from '@/components/ui/Table';
 import AppLayout from '@/layouts/AppLayout';
 import { date, dateTime, money } from '@/lib/format';
@@ -48,6 +50,8 @@ interface CompanyDetail {
     auto_renew: boolean;
     next_plan: string | null;
     next_cycle: string | null;
+    /** Cuando informó que deja la membresía (nota crédito con retiro): no se renueva. */
+    withdrawn_at: string | null;
     card: { brand: string | null; last4: string | null; exp: string } | null;
 }
 
@@ -61,10 +65,21 @@ interface CompaniesEditProps {
     usage: Record<'stores' | 'users' | 'registers', { used: number; limit: number | null }>;
     admins: { id: number; name: string; email: string; is_active: boolean; pending_password: boolean }[];
     events: { id: number; type: string; label: string; data: Record<string, unknown> | null; user: string | null; created_at: string | null }[];
-    charges: { id: number; reference: string; concept: string; amount: number; status: string; status_label: string; method: string; charged_at: string | null }[];
     /** Pestaña «Plan y funciones»: lo que tiene, sus excepciones y su precio especial. */
     planAccess: PlanAccess;
+    /** Pestaña «Cobros y facturas»: sus facturas, pagos, datos de facturación y los formularios. */
+    billing: {
+        invoices: InvoiceRow[];
+        charges: ChargeRow[];
+        context: CompanyContext;
+        billing_data: BillingDataProps;
+        options: BillingOptions;
+    };
 }
+
+type EditTab = 'general' | 'plan' | 'billing';
+
+const TAB_PARAMS: Record<string, EditTab> = { plan: 'plan', cobros: 'billing' };
 
 const USAGE_LABELS = { stores: 'Sedes', users: 'Usuarios', registers: 'Cajas' } as const;
 
@@ -72,12 +87,26 @@ const USAGE_LABELS = { stores: 'Sedes', users: 'Usuarios', registers: 'Cajas' } 
  * Editar una empresa: datos legales y, a mano y con motivo, su membresia. Todo cambio de
  * membresia queda en la bitacora de abajo.
  */
-export default function CompaniesEdit({ company, plans, cycles, categories, statusOptions, usage, admins, events, charges, planAccess }: CompaniesEditProps) {
+export default function CompaniesEdit({ company, plans, cycles, categories, statusOptions, usage, admins, events, planAccess, billing }: CompaniesEditProps) {
     const { can } = usePermission();
-    const [tab, setTab] = useState<'general' | 'plan'>(() => (new URLSearchParams(window.location.search).get('pestana') === 'plan' ? 'plan' : 'general'));
+    const [tab, setTab] = useState<EditTab>(() => TAB_PARAMS[new URLSearchParams(window.location.search).get('pestana') ?? ''] ?? 'general');
     const { flash } = usePage<PageProps>().props;
     const [toggling, setToggling] = useState(false);
-    const [paying, setPaying] = useState(false);
+
+    const changeTab = (next: EditTab) => {
+        setTab(next);
+        // La pestaña queda en la dirección: al guardar un pago se vuelve a la misma.
+        const url = new URL(window.location.href);
+        const param = Object.entries(TAB_PARAMS).find(([, value]) => value === next)?.[0];
+
+        if (param) {
+            url.searchParams.set('pestana', param);
+        } else {
+            url.searchParams.delete('pestana');
+        }
+
+        window.history.replaceState(window.history.state, '', url.toString());
+    };
 
     useEffect(() => {
         if (flash?.temporary_password) {
@@ -154,12 +183,17 @@ export default function CompaniesEdit({ company, plans, cycles, categories, stat
                 tabs={[
                     { value: 'general' as const, label: 'Datos y membresía' },
                     { value: 'plan' as const, label: 'Plan y funciones' },
+                    ...(can('platform.membership_billing.view') ? [{ value: 'billing' as const, label: 'Cobros y facturas' }] : []),
                 ]}
                 active={tab}
-                onChange={setTab}
+                onChange={changeTab}
             />
 
             {tab === 'plan' && <PlanAccessTab companyId={company.id} access={planAccess} plans={plans} />}
+
+            {tab === 'billing' && can('platform.membership_billing.view') && (
+                <CompanyBillingTab companyId={company.id} withdrawnAt={company.withdrawn_at} membershipEndsAt={company.membership_ends_at} billing={billing} />
+            )}
 
             {tab === 'general' && (
             <>
@@ -256,7 +290,7 @@ export default function CompaniesEdit({ company, plans, cycles, categories, stat
                 </Card>
             </form>
 
-            <div className="mt-4 grid gap-4 lg:grid-cols-2">
+            <div className="mt-4">
                 <Card>
                     <CardHeader title="Uso del plan" />
                     <div className="grid gap-3 sm:grid-cols-3">
@@ -280,50 +314,6 @@ export default function CompaniesEdit({ company, plans, cycles, categories, stat
                             </li>
                         ))}
                     </ul>
-                </Card>
-
-                <Card>
-                    <CardHeader
-                        title="Cobros"
-                        action={
-                            can('companies.index.edit') && company.membership_plan_id ? (
-                                <Button size="sm" variant="secondary" onClick={() => setPaying(true)}>
-                                    <CreditCardIcon size={14} /> Registrar pago
-                                </Button>
-                            ) : undefined
-                        }
-                    />
-                    {charges.length === 0 ? (
-                        <p className="text-[0.8125rem] text-[var(--muted)]">Todavía no hay cobros.</p>
-                    ) : (
-                        <Table>
-                            <THead>
-                                <TR>
-                                    <TH>Fecha</TH>
-                                    <TH>Concepto</TH>
-                                    <TH align="right">Monto</TH>
-                                    <TH>Estado</TH>
-                                </TR>
-                            </THead>
-                            <TBody>
-                                {charges.map((charge) => (
-                                    <TR key={charge.id}>
-                                        <TD className="text-[0.78125rem]">{charge.charged_at ? date(charge.charged_at, 'd MMM yyyy') : '—'}</TD>
-                                        <TD className="text-[0.78125rem]">
-                                            {charge.concept}
-                                            <span className="block font-mono text-[0.71875rem] text-[var(--muted)]">{charge.reference}</span>
-                                        </TD>
-                                        <TD align="right" className="font-mono tabular">
-                                            {money(charge.amount)}
-                                        </TD>
-                                        <TD>
-                                            <Badge tone={charge.status === 'approved' ? 'accent' : charge.status === 'pending' ? 'info' : 'danger'}>{charge.status_label}</Badge>
-                                        </TD>
-                                    </TR>
-                                ))}
-                            </TBody>
-                        </Table>
-                    )}
                 </Card>
             </div>
 
@@ -353,43 +343,111 @@ export default function CompaniesEdit({ company, plans, cycles, categories, stat
             )}
 
             <ToggleStatusModal company={toggling ? company : null} onClose={() => setToggling(false)} />
-            {paying && <ManualPaymentModal company={company} onClose={() => setPaying(false)} />}
         </AppLayout>
     );
 }
 
 /**
- * Un pago recibido por fuera de la pasarela. Renueva el periodo igual que uno en linea y queda
- * como cobro aprobado con su nota.
+ * «Cobros y facturas»: las facturas de membresía de la empresa con su saldo, todos sus intentos de
+ * pago (también los rechazados de la pasarela) y los datos con que se le factura. Las mismas
+ * acciones de Plataforma › Cobros de membresía.
  */
-function ManualPaymentModal({ company, onClose }: { company: CompanyDetail; onClose: () => void }) {
-    const form = useForm({ note: '' });
+function CompanyBillingTab({
+    companyId,
+    withdrawnAt,
+    membershipEndsAt,
+    billing,
+}: {
+    companyId: number;
+    withdrawnAt: string | null;
+    membershipEndsAt: string | null;
+    billing: CompaniesEditProps['billing'];
+}) {
+    const { can } = usePermission();
+    const [dialog, setDialog] = useState<'charge' | 'pay' | null>(null);
+    const open = billing.context.open_invoice;
 
     return (
-        <Modal
-            open
-            onClose={onClose}
-            title={`Registrar pago de ${company.name}`}
-            description="Renueva un periodo del plan y ciclo actuales (o del cambio programado)."
-            size="sm"
-            footer={
-                <>
-                    <Button variant="secondary" onClick={onClose}>
-                        Cancelar
-                    </Button>
-                    <Button onClick={() => form.post(route('companies.payments.store', company.id), { preserveScroll: true, onSuccess: () => onClose() })} loading={form.processing}>
-                        Registrar
-                    </Button>
-                </>
-            }
-        >
-            <Input
-                label="Cómo llegó el pago"
-                placeholder="Transferencia Bancolombia 12/10"
-                value={form.data.note}
-                onChange={(e) => form.setData('note', e.target.value)}
-                error={form.errors.note ?? (form.errors as Record<string, string | undefined>).membership ?? (form.errors as Record<string, string | undefined>).method}
-            />
-        </Modal>
+        <div className="flex flex-col gap-4">
+            {withdrawnAt && (
+                <p className="rounded-control border border-[var(--warn)]/40 bg-[var(--warn-soft)] px-3 py-2 text-[0.8125rem] text-[var(--warn)]">
+                    Informó su retiro el {date(withdrawnAt)}: la membresía termina {membershipEndsAt ? `el ${date(membershipEndsAt)}` : 'al vencer el periodo pagado'} y no se renueva.
+                </p>
+            )}
+
+            <Card padded={false}>
+                <div className="p-[calc(1rem*var(--density))]">
+                    <CardHeader
+                        title="Facturas de membresía"
+                        description={open ? `Tiene la factura ${open.number} por pagar: ${money(open.balance)}.` : 'Al día: no tiene facturas por pagar.'}
+                        action={
+                            <span className="flex flex-wrap gap-2">
+                                {can('platform.membership_billing.charge') && (
+                                    <Button size="sm" variant="secondary" icon={<ReceiptIcon size={14} />} onClick={() => setDialog('charge')} disabled={open !== null}>
+                                        Generar cobro
+                                    </Button>
+                                )}
+                                {can('platform.membership_billing.pay') && (
+                                    <Button size="sm" icon={<CurrencyDollarIcon size={14} />} onClick={() => setDialog('pay')}>
+                                        Registrar pago
+                                    </Button>
+                                )}
+                            </span>
+                        }
+                    />
+                </div>
+                {billing.invoices.length === 0 ? (
+                    <NoInvoices />
+                ) : (
+                    <InvoiceTable invoices={billing.invoices} name="company-membership-invoices" href={(invoice) => route('platform.membership_billing.show', invoice.id)} />
+                )}
+            </Card>
+
+            <Card padded={false}>
+                <div className="p-[calc(1rem*var(--density))]">
+                    <CardHeader title="Pagos" description="Cada intento: en línea (aprobados, rechazados o en proceso) y los registrados a mano." />
+                </div>
+                {billing.charges.length === 0 ? (
+                    <EmptyState title="Sin pagos" />
+                ) : (
+                    <Table name="company-membership-charges">
+                        <THead>
+                            <TH>Fecha</TH>
+                            <TH>Concepto</TH>
+                            <TH>Medio</TH>
+                            <TH align="right">Valor</TH>
+                            <TH>Estado</TH>
+                        </THead>
+                        <TBody>
+                            {billing.charges.map((charge) => (
+                                <TR key={charge.id}>
+                                    <TD className="text-[0.8125rem]">{date(charge.paid_at ?? charge.charged_at)}</TD>
+                                    <TD className="text-[0.8125rem]">
+                                        {charge.concept}
+                                        <span className="block font-mono text-[0.71875rem] text-[var(--muted)]">{charge.external_reference ?? charge.reference}</span>
+                                        {charge.failure_reason && <span className="block text-[0.75rem] text-[var(--danger)]">{charge.failure_reason}</span>}
+                                    </TD>
+                                    <TD className="text-[0.8125rem]">
+                                        {charge.means_label ?? charge.method_label}
+                                        {charge.means_label && <span className="block text-[0.75rem] text-[var(--muted)]">{charge.method_label}</span>}
+                                    </TD>
+                                    <TD align="right" className="font-mono tabular">
+                                        {money(charge.amount)}
+                                    </TD>
+                                    <TD>
+                                        <Badge tone={charge.status === 'approved' ? 'accent' : charge.status === 'pending' ? 'info' : 'danger'}>{charge.status_label}</Badge>
+                                    </TD>
+                                </TR>
+                            ))}
+                        </TBody>
+                    </Table>
+                )}
+            </Card>
+
+            <BillingDataCard companyId={companyId} billing={billing.billing_data} options={billing.options} canEdit={can('platform.membership_billing.charge')} />
+
+            {dialog === 'charge' && <ChargeDialog context={billing.context} options={billing.options} onClose={() => setDialog(null)} />}
+            {dialog === 'pay' && <PaymentDialog context={billing.context} options={billing.options} onClose={() => setDialog(null)} />}
+        </div>
     );
 }

@@ -2,6 +2,7 @@
 
 namespace App\Imports;
 
+use App\Fiscal\VatTreatment;
 use App\Models\Category;
 use App\Models\Product;
 use App\Services\ProductFamilyService;
@@ -39,7 +40,7 @@ class ProductImport extends MasterImport
             'unidad' => implode(' / ', Product::UNITS),
             'costo' => 'Lo que cuesta, en pesos enteros',
             'precio' => 'Precio al publico con IVA incluido',
-            'iva' => implode(' / ', array_map('strval', Product::TAX_RATES)),
+            'iva' => '19 / 5 / 0 / exento / excluido',
             'minimo' => 'Existencia minima antes de pedir',
             'codigo_barras' => 'Opcional',
             'marca' => 'Opcional',
@@ -74,7 +75,7 @@ class ProductImport extends MasterImport
     {
         return [
             'La categoria se busca por nombre exacto; si no aparece se usa la primera del catalogo.',
-            'El IVA solo admite '.implode(', ', array_map('strval', Product::TAX_RATES)).'.',
+            'El IVA solo admite '.implode(', ', array_map('strval', Product::TAX_RATES)).', exento o excluido. 0 es exento.',
             'Los precios van en pesos enteros: el sistema no maneja centavos.',
             'Sin articulo_principal la fila es un articulo individual, como siempre.',
             'Las filas con el mismo articulo_principal forman o completan un artículo con subartículos. Categoría, marca, IVA y descripción general salen de la primera fila; una fila que los contradiga no entra y se dice por qué.',
@@ -121,9 +122,12 @@ class ProductImport extends MasterImport
         }
 
         $unit = $this->text($row, 'unidad');
-        $tax = $this->text($row, 'iva') === null && $family
-            ? (float) $family->tax_rate
-            : (float) str_replace(',', '.', (string) $this->text($row, 'iva'));
+        // `iva` admite 19, 5, 0, exento o excluido; lo que no se entienda queda exento al 0 %, como antes.
+        $vat = $this->text($row, 'iva') === null && $family
+            ? ['rate' => (float) $family->tax_rate, 'treatment' => VatTreatment::normalize($family->tax_rate, $family->vat_treatment)]
+            : VatTreatment::fromImport($this->text($row, 'iva'));
+        $tax = $vat !== null && in_array((float) $vat['rate'], array_map('floatval', Product::TAX_RATES), true) ? (float) $vat['rate'] : 0.0;
+        $treatment = VatTreatment::normalize($tax, $vat['treatment'] ?? null);
 
         $payload = [
             'sku' => $this->text($row, 'sku'),
@@ -134,7 +138,8 @@ class ProductImport extends MasterImport
             'unit' => in_array($unit, Product::UNITS, true) ? $unit : Product::UNIT_UNIT,
             'cost' => $this->integer($row, 'costo'),
             'price' => $this->integer($row, 'precio'),
-            'tax_rate' => in_array($tax, array_map('floatval', Product::TAX_RATES), true) ? $tax : 0,
+            'tax_rate' => $tax,
+            'vat_treatment' => $treatment,
             'min_stock' => $this->integer($row, 'minimo'),
             'is_active' => true,
         ];
@@ -153,7 +158,7 @@ class ProductImport extends MasterImport
         // Un archivo sin las columnas nuevas no saca a nadie de su articulo principal: se
         // actualiza lo propio del subarticulo y lo comun lo sigue poniendo la familia.
         if (! $familyName && ($current = $this->existing($row, $companyId)) instanceof Product && $current->product_family_id) {
-            unset($payload['name'], $payload['category_id'], $payload['brand'], $payload['tax_rate'], $payload['general_description']);
+            unset($payload['name'], $payload['category_id'], $payload['brand'], $payload['tax_rate'], $payload['vat_treatment'], $payload['general_description']);
         }
 
         return $payload;

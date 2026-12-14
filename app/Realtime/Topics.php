@@ -11,6 +11,7 @@ use App\Models\CustomerBalance;
 use App\Models\CustomerPayment;
 use App\Models\CustomerReturn;
 use App\Models\Employee;
+use App\Models\FiscalDocument;
 use App\Models\Order;
 use App\Models\PaymentMethod;
 use App\Models\PaymentTerm;
@@ -93,6 +94,8 @@ final class Topics
         // De toda la empresa: un correo es uno solo aunque llegue por una sede.
         NewsletterSubscription::class => 'newsletter',
         CatalogImport::class => 'imports',
+        // De toda la empresa: la bandeja y el resumen la miran entera, con filtro de sede aparte.
+        FiscalDocument::class => 'einvoicing',
     ];
 
     /**
@@ -119,7 +122,7 @@ final class Topics
         'purchases' => ['purchases', 'inventory', 'products', 'suppliers'],
         'supplier_returns' => ['purchases', 'inventory', 'suppliers'],
         'suppliers' => ['suppliers', 'products'],
-        'sales' => ['sales', 'returns', 'customers'],
+        'sales' => ['sales', 'returns', 'customers', 'einvoicing'],
         'customer_returns' => ['returns', 'sales', 'inventory'],
         'orders' => ['orders', 'inventory', 'products', 'customers', 'payments'],
         'customers' => ['customers', 'sales', 'returns'],
@@ -138,6 +141,8 @@ final class Topics
         'settings' => ['settings', 'payments'],
         'payment_methods' => ['payments'],
         'payment_terms' => ['payments'],
+        // La caja no: recargarla en medio de una venta seria peor que esperar un segundo.
+        'einvoicing' => ['einvoicing'],
     ];
 
     public static function forModel(object $model): ?string

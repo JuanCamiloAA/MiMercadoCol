@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Fiscal\VatTreatment;
 use App\Models\Concerns\BelongsToCompany;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -34,9 +35,16 @@ class Service extends Model
 
     protected $fillable = [
         'company_id', 'category_id', 'code', 'barcode', 'name', 'description', 'image_path', 'thumb_path',
-        'price', 'online_price', 'cost', 'tax_rate', 'pricing_mode', 'open_price', 'is_active',
+        'price', 'online_price', 'cost', 'tax_rate', 'vat_treatment', 'pricing_mode', 'open_price', 'is_active',
         'is_online_visible', 'is_featured', 'sort_order',
     ];
+
+    protected static function booted(): void
+    {
+        static::saving(function (Service $service) {
+            VatTreatment::apply($service);
+        });
+    }
 
     protected function casts(): array
     {

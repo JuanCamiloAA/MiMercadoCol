@@ -30,6 +30,9 @@ final class SettingsSchema
 
     public const TAB_CATALOG = 'catalog';
 
+    /** No es una pestaña de Ajustes: la edita Facturación electrónica > Reglas, con su propio permiso. */
+    public const TAB_EINVOICING = 'einvoicing';
+
     public const SCOPE_COMPANY = 'company';
 
     /** Vale para la empresa, y cada sede puede tener su excepcion. */
@@ -177,6 +180,13 @@ final class SettingsSchema
             'storefront_catalog.overstock_days' => ['tab' => self::TAB_CATALOG, 'scope' => self::SCOPE_COMPANY, 'rules' => ['sometimes', 'required', 'integer', 'min:7', 'max:365']],
             'storefront_catalog.overstock_min_factor' => ['tab' => self::TAB_CATALOG, 'scope' => self::SCOPE_COMPANY, 'rules' => ['sometimes', 'required', 'integer', 'min:1', 'max:20']],
             'storefront_catalog.low_margin_percent' => ['tab' => self::TAB_CATALOG, 'scope' => self::SCOPE_COMPANY, 'rules' => ['sometimes', 'required', 'integer', 'min:0', 'max:90']],
+
+            // Facturación electrónica > Reglas. Solo cuentan con el módulo activo.
+            'einvoicing.pos_document' => ['tab' => self::TAB_EINVOICING, 'scope' => self::SCOPE_COMPANY, 'rules' => ['required', 'in:pos,invoice']],
+            'einvoicing.invoice_threshold_uvt' => ['tab' => self::TAB_EINVOICING, 'scope' => self::SCOPE_COMPANY, 'rules' => ['required', 'integer', 'min:0', 'max:100000']],
+            'einvoicing.pos_wait_seconds' => ['tab' => self::TAB_EINVOICING, 'scope' => self::SCOPE_COMPANY, 'rules' => ['required', 'integer', 'min:0', 'max:15']],
+            'einvoicing.email_buyer' => ['tab' => self::TAB_EINVOICING, 'scope' => self::SCOPE_COMPANY, 'rules' => ['required', 'boolean']],
+            'einvoicing.delivery_code' => ['tab' => self::TAB_EINVOICING, 'scope' => self::SCOPE_COMPANY, 'rules' => ['required', 'string', 'max:60', 'regex:/^[A-Za-z0-9._-]+$/']],
         ];
     }
 

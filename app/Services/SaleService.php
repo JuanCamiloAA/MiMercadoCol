@@ -19,6 +19,7 @@ use App\Models\Store;
 use App\Models\StoreCreditMovement;
 use App\Models\User;
 use App\Models\Warehouse;
+use App\Services\Fiscal\FiscalDocumentService;
 use App\Services\Payments\PaymentContext;
 use App\Services\Payments\PaymentMethodAvailability;
 use App\Services\Payments\PaymentMethodCatalog;
@@ -54,6 +55,7 @@ class SaleService
         protected StoreCreditService $storeCredits,
         protected PaymentMethodAvailability $paymentAvailability,
         protected PaymentMethodCatalog $paymentCatalog,
+        protected FiscalDocumentService $fiscal,
     ) {}
 
     /**
@@ -454,7 +456,15 @@ class SaleService
                 $this->credit->recalculate($customer);
             }
 
-            return $sale->load(['items', 'payments', 'customer', 'store', 'user']);
+            $sale->load(['items', 'payments', 'customer', 'store', 'user']);
+
+            // El documento electronico nace con la venta y se envia despues de confirmar. La previa
+            // de una pasarela se deshace igual: no se le arma documento ni se gasta numeracion.
+            if (empty($data['gateway_preview'])) {
+                $this->fiscal->forSale($sale, is_array($data['einvoice'] ?? null) ? $data['einvoice'] : []);
+            }
+
+            return $sale;
         });
     }
 
@@ -516,6 +526,9 @@ class SaleService
                 $this->credit->recalculate($sale->customer);
             }
 
+            // Un documento validado no se anula: la anulacion es una nota que copia el original.
+            $this->fiscal->forCancellation($sale, $reason, $user);
+
             return $sale->refresh();
         });
     }
@@ -540,9 +553,10 @@ class SaleService
      *   el numero que traia.
      * - `payment_method_id`: el medio configurado con que salio, cuando no basta el `kind`.
      * - `relieve_credit` (true): false cuando el saldo de la venta ya llego neto de devoluciones.
+     * - `einvoice` (true): false para no emitir la nota electronica (lo que ya paso en el sistema anterior).
      *
      * @param  list<array{sale_item_id: int, quantity: float, restock?: bool|null, disposition?: string|null}>  $lines
-     * @param  array{move_stock?: bool, payments?: list<array{method: string, amount: int}>, reference?: Model|null, note?: string|null, sold_at?: \DateTimeInterface|null, prefix?: string|null, legacy_number?: string|null, payment_method_id?: int|null, relieve_credit?: bool}  $options
+     * @param  array{move_stock?: bool, payments?: list<array{method: string, amount: int}>, reference?: Model|null, note?: string|null, sold_at?: \DateTimeInterface|null, prefix?: string|null, legacy_number?: string|null, payment_method_id?: int|null, relieve_credit?: bool, einvoice?: bool}  $options
      */
     public function refund(
         Sale $original,
@@ -774,7 +788,15 @@ class SaleService
                 $this->credit->recalculate($original->customer);
             }
 
-            return $refund->load(['items', 'payments']);
+            $refund->load(['items', 'payments']);
+
+            // La nota de la devolucion, si la venta original tiene documento. La carga masiva de
+            // devoluciones del sistema anterior la apaga: eso ya paso.
+            if (($options['einvoice'] ?? true) !== false) {
+                $this->fiscal->forRefund($refund, $original);
+            }
+
+            return $refund;
         });
     }
 

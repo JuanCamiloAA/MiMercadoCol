@@ -12,6 +12,7 @@ use App\Notifications\Platform\MembershipReminder;
 use App\Notifications\Platform\PlanExtraExpiring;
 use App\Services\Membership\Entitlements;
 use App\Services\Membership\MembershipBillingService;
+use App\Services\Membership\MembershipInvoiceService;
 use App\Services\Membership\MembershipService;
 use App\Services\Platform\SignupService;
 use App\Services\PlatformSettingsService;
@@ -36,7 +37,7 @@ class ProcessMemberships extends Command
     /** Intentos automaticos por periodo antes de dejar de insistirle a una tarjeta. */
     public const MAX_AUTOMATIC_ATTEMPTS = 3;
 
-    public function handle(MembershipBillingService $billing, MembershipService $membership, PlatformSettingsService $platform, SignupService $signups): int
+    public function handle(MembershipBillingService $billing, MembershipService $membership, PlatformSettingsService $platform, SignupService $signups, MembershipInvoiceService $invoices): int
     {
         $dry = (bool) $this->option('dry-run');
         $now = now();
@@ -51,7 +52,7 @@ class ProcessMemberships extends Command
         }
 
         // 2. Renovaciones automaticas.
-        $this->chargeRenewals($billing, $dry);
+        $this->chargeRenewals($billing, $invoices, $dry);
 
         // 3. Vencidas sin renovar: a gracia.
         $toGrace = Company::query()
@@ -61,6 +62,14 @@ class ProcessMemberships extends Command
             ->get();
 
         foreach ($toGrace as $company) {
+            // La que desistio del plan no tiene gracia: termina.
+            if ($company->membership_withdrawn_at !== null) {
+                $this->line("Cancelada por retiro: {$company->name}");
+                $dry || $membership->closeWithdrawn($company);
+
+                continue;
+            }
+
             $this->line("A gracia: {$company->name}");
             $dry || $membership->startGrace($company);
         }
@@ -92,7 +101,7 @@ class ProcessMemberships extends Command
         return self::SUCCESS;
     }
 
-    protected function chargeRenewals(MembershipBillingService $billing, bool $dry): void
+    protected function chargeRenewals(MembershipBillingService $billing, MembershipInvoiceService $invoices, bool $dry): void
     {
         $due = Company::query()
             ->where('auto_renew', true)
@@ -105,6 +114,24 @@ class ProcessMemberships extends Command
 
         if ($due->isEmpty()) {
             return;
+        }
+
+        // Primero la factura del periodo: se cobra con tarjeta o no, la renovacion se factura. Si
+        // la tarjeta falla queda por pagar, y el pago siguiente (en linea o a mano) la salda.
+        foreach ($due as $company) {
+            if ($dry) {
+                $this->line("Facturaria la renovación de {$company->name}");
+
+                continue;
+            }
+
+            try {
+                $invoice = $invoices->forRenewal($company);
+                $invoice && $invoice->wasRecentlyCreated && $this->line("Factura {$invoice->number} de {$company->name}");
+            } catch (Throwable $exception) {
+                report($exception);
+                $this->error("No se pudo facturar la renovación de {$company->name}.");
+            }
         }
 
         if (! $billing->gateway()->isUsable()) {
@@ -162,6 +189,8 @@ class ProcessMemberships extends Command
             ->where('is_active', true)
             ->whereNotNull('membership_ends_at')
             ->where('membership_ends_at', '>', now())
+            // A la que desistio no se le recuerda renovar.
+            ->whereNull('membership_withdrawn_at')
             ->with('paymentMethod')
             ->get();
 

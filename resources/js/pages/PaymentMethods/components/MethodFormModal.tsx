@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/Button';
 import { Checkbox, Input, Select, Textarea, Toggle } from '@/components/ui/Field';
 import { Modal } from '@/components/ui/Modal';
 import { cn } from '@/lib/cn';
+import { useEInvoicing } from '@/lib/einvoicing';
 
 export interface KindOption {
     value: string;
@@ -63,6 +64,7 @@ export interface MethodRow {
     fee_percent: number;
     fee_fixed: number;
     is_active: boolean;
+    dian_means_code: string | null;
     availability: Availability;
     used: number;
     warning: string | null;
@@ -76,6 +78,8 @@ interface Props {
     accounts: AccountOption[];
     stores: StoreOption[];
     icons: string[];
+    /** Los medios de pago de la DIAN (`DianCatalog::PAYMENT_MEANS`). */
+    paymentMeans: { value: string; label: string }[];
 }
 
 /** Lunes primero, como se lee un horario en Colombia. El valor es el de Carbon (0 = domingo). */
@@ -152,6 +156,7 @@ function initialData(method: MethodRow | null, kinds: KindOption[]) {
         fee_percent: method?.fee_percent ?? 0,
         fee_fixed: (method?.fee_fixed ?? '') as number | '',
         is_active: method?.is_active ?? true,
+        dian_means_code: method?.dian_means_code ?? '',
         availability: {
             ...emptyAvailability(),
             channels: availability.channels ?? [],
@@ -178,9 +183,10 @@ function initialData(method: MethodRow | null, kinds: KindOption[]) {
  * Crear o editar un medio de pago, con su bloque «Cuándo aparece». Vacío es «sin restricción»:
  * lo que no se marca no limita.
  */
-export default function MethodFormModal({ open, onClose, method, kinds, accounts, stores, icons }: Props) {
+export default function MethodFormModal({ open, onClose, method, kinds, accounts, stores, icons, paymentMeans }: Props) {
     const form = useForm(initialData(method, kinds));
     const { data, setData, errors, processing } = form;
+    const einvoicing = useEInvoicing();
 
     useEffect(() => {
         if (open) {
@@ -275,6 +281,18 @@ export default function MethodFormModal({ open, onClose, method, kinds, accounts
                             onChange={(event) => setData('gateway_account_id', event.target.value === '' ? '' : Number(event.target.value))}
                             error={errors.gateway_account_id}
                             hint="Las cuentas se conectan en la pestaña Pasarelas."
+                        />
+                    )}
+
+                    {einvoicing.visible && (
+                        <Select
+                            label="Medio de pago para la DIAN"
+                            options={paymentMeans}
+                            placeholder="Sin definir"
+                            value={data.dian_means_code}
+                            onChange={(event) => setData('dian_means_code', event.target.value)}
+                            error={error('dian_means_code')}
+                            hint="Cómo aparece este medio en la factura electrónica. Si dudas, pregúntale a tu contador."
                         />
                     )}
                 </section>

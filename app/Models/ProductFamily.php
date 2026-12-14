@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Fiscal\VatTreatment;
 use App\Models\Concerns\BelongsToCompany;
 use App\Support\SearchText;
 use Illuminate\Database\Eloquent\Model;
@@ -25,7 +26,7 @@ class ProductFamily extends Model
 
     protected $fillable = [
         'company_id', 'code', 'name', 'general_description', 'slug', 'description', 'category_id', 'brand', 'supplier_id', 'tax_rate',
-        'attribute_1_id', 'attribute_2_id', 'default_variant_id', 'is_active', 'is_online_visible', 'is_featured',
+        'vat_treatment', 'attribute_1_id', 'attribute_2_id', 'default_variant_id', 'is_active', 'is_online_visible', 'is_featured',
     ];
 
     /**
@@ -44,6 +45,8 @@ class ProductFamily extends Model
             if ($family->isDirty(['name', 'brand']) || $family->search_name === null) {
                 $family->search_name = mb_substr(SearchText::key($family->name.' '.$family->brand), 0, 255);
             }
+
+            VatTreatment::apply($family);
         });
     }
 

@@ -3,7 +3,6 @@
 namespace App\Http\Controllers\Platform;
 
 use App\Http\Controllers\Controller;
-use App\Http\Requests\Platform\RecordManualPaymentRequest;
 use App\Http\Requests\Platform\StoreCompanyRequest;
 use App\Http\Requests\Platform\ToggleCompanyStatusRequest;
 use App\Http\Requests\Platform\UpdateCompanyRequest;
@@ -18,7 +17,7 @@ use App\Models\MembershipPlan;
 use App\Models\PlatformLead;
 use App\Models\User;
 use App\Services\Membership\Entitlements;
-use App\Services\Membership\MembershipBillingService;
+use App\Services\Membership\MembershipBillingPresenter;
 use App\Services\Membership\MembershipLimiter;
 use App\Services\Membership\MembershipPricing;
 use App\Services\Membership\MembershipService;
@@ -175,7 +174,7 @@ class CompanyController extends Controller
             ->with('temporary_password', $result->temporaryPassword);
     }
 
-    public function edit(Company $company): Response
+    public function edit(Company $company, MembershipBillingPresenter $billing): Response
     {
         $company->load(['plan', 'cycle', 'nextPlan:id,name', 'nextCycle:id,name', 'paymentMethod']);
 
@@ -209,6 +208,7 @@ class CompanyController extends Controller
                 'auto_renew' => $company->auto_renew,
                 'next_plan' => $company->nextPlan?->name,
                 'next_cycle' => $company->nextCycle?->name,
+                'withdrawn_at' => $company->membership_withdrawn_at?->toIso8601String(),
                 'card' => $company->paymentMethod ? [
                     'brand' => $company->paymentMethod->brand,
                     'last4' => $company->paymentMethod->last4,
@@ -243,21 +243,20 @@ class CompanyController extends Controller
                     'user' => $event->user ? trim($event->user->name.' '.$event->user->last_name) : null,
                     'created_at' => $event->created_at?->toIso8601String(),
                 ]),
-            'charges' => MembershipCharge::query()
-                ->where('company_id', $company->id)
-                ->latest('id')
-                ->limit(12)
-                ->get()
-                ->map(fn (MembershipCharge $charge) => [
-                    'id' => $charge->id,
-                    'reference' => $charge->reference,
-                    'concept' => $charge->concept,
-                    'amount' => $charge->amount,
-                    'status' => $charge->status,
-                    'status_label' => $charge->statusLabel(),
-                    'method' => MembershipCharge::METHOD_LABELS[$charge->method] ?? $charge->method,
-                    'charged_at' => $charge->charged_at?->toIso8601String(),
-                ]),
+            // La pestaña «Cobros y facturas»: las mismas filas y formularios de Cobros de membresía.
+            'billing' => [
+                'invoices' => $billing->companyInvoices($company),
+                'charges' => MembershipCharge::query()
+                    ->where('company_id', $company->id)
+                    ->with('createdBy:id,name,last_name')
+                    ->latest('id')
+                    ->limit(30)
+                    ->get()
+                    ->map(fn (MembershipCharge $charge) => $billing->charge($charge)),
+                'context' => $billing->companyContext($company),
+                'billing_data' => $billing->billingData($company),
+                'options' => $billing->formOptions(),
+            ],
         ]);
     }
 
@@ -293,17 +292,6 @@ class CompanyController extends Controller
         return back()->with('success', $active
             ? "{$company->name} quedó activa otra vez."
             : "{$company->name} quedó desactivada: sus usuarios ya no pueden entrar.");
-    }
-
-    /**
-     * Un pago recibido por fuera de la pasarela: renueva el periodo igual que uno en linea.
-     */
-    public function recordPayment(RecordManualPaymentRequest $request, Company $company, MembershipBillingService $billing): RedirectResponse
-    {
-        $charge = $billing->recordManual($company, $request->user(), trim($request->validated('note')));
-
-        return back()->with('success', "Pago registrado ({$charge->reference}). La membresía vence ahora el ".
-            $company->fresh()->membership_ends_at?->timezone('America/Bogota')->format('d/m/Y').'.');
     }
 
     /**

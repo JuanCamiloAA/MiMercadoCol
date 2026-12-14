@@ -12,6 +12,16 @@ use App\Http\Controllers\CustomerReturnController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\EmployeeAccessController;
 use App\Http\Controllers\EmployeeController;
+use App\Http\Controllers\Fiscal\AccountController as FiscalAccountController;
+use App\Http\Controllers\Fiscal\DocumentController as FiscalDocumentController;
+use App\Http\Controllers\Fiscal\MappingController as FiscalMappingController;
+use App\Http\Controllers\Fiscal\MunicipalityController;
+use App\Http\Controllers\Fiscal\OverviewController as FiscalOverviewController;
+use App\Http\Controllers\Fiscal\ProfileController as FiscalProfileController;
+use App\Http\Controllers\Fiscal\RangeController as FiscalRangeController;
+use App\Http\Controllers\Fiscal\RulesController as FiscalRulesController;
+use App\Http\Controllers\Fiscal\SetupController as FiscalSetupController;
+use App\Http\Controllers\Fiscal\TestDocumentController as FiscalTestDocumentController;
 use App\Http\Controllers\ImportController;
 use App\Http\Controllers\InventoryController;
 use App\Http\Controllers\Landing\LandingController;
@@ -25,16 +35,19 @@ use App\Http\Controllers\Platform\BusinessCategoryController;
 use App\Http\Controllers\Platform\CompanyController;
 use App\Http\Controllers\Platform\CompanyEntitlementController;
 use App\Http\Controllers\Platform\CompanyGatewayProvidersController;
+use App\Http\Controllers\Platform\EInvoicingController as PlatformEInvoicingController;
 use App\Http\Controllers\Payments\GatewayAccountController;
 use App\Http\Controllers\Payments\PaymentMethodController;
 use App\Http\Controllers\Payments\TerminalController;
 use App\Http\Controllers\Payments\TransactionController;
 use App\Http\Controllers\Pos\GatewayPaymentController as PosGatewayPaymentController;
 use App\Http\Controllers\PublicPaymentController;
+use App\Http\Controllers\Webhooks\FiscalWebhookController;
 use App\Http\Controllers\Webhooks\PaymentWebhookController;
 use App\Http\Controllers\Platform\LandingAdminController;
 use App\Http\Controllers\Platform\LeadController;
 use App\Http\Controllers\Platform\MapSettingsController;
+use App\Http\Controllers\Platform\MembershipBillingController;
 use App\Http\Controllers\Platform\MembershipPlanController;
 use App\Http\Controllers\Platform\PaymentGatewayController;
 use App\Http\Controllers\Platform\PlatformCompanyUserController;
@@ -44,6 +57,7 @@ use App\Http\Controllers\Platform\PlatformUserController;
 use App\Http\Controllers\Platform\StoreTemplateController;
 use App\Http\Controllers\Platform\StoreTemplateDraftController;
 use App\Http\Controllers\Pos\AuthorizationController as PosAuthorizationController;
+use App\Http\Controllers\Pos\FiscalBuyerController as PosFiscalBuyerController;
 use App\Http\Controllers\Pos\HeldSaleController;
 use App\Http\Controllers\Pos\ReturnController as PosReturnController;
 use App\Http\Controllers\Pos\SaleController as PosSaleController;
@@ -244,6 +258,10 @@ Route::middleware(['auth', 'verified.company', 'force.password.change'])->group(
         Route::post('pos/ventas/{sale}/anular', [PosSaleController::class, 'cancel'])->middleware('permission:pos.sale.cancel')->name('pos.sales.cancel');
         Route::get('pos/ventas/{sale}/tiquete', [PosSaleController::class, 'receipt'])->middleware('permission:pos.sale.view')->name('pos.sales.receipt');
         Route::get('pos/ventas/{sale}/imprimir', [PosSaleController::class, 'printReceipt'])->middleware('permission:pos.sale.view')->name('pos.sales.print');
+        // Facturacion electronica en la caja: el estado del documento (solo lee) y el adquirente.
+        Route::get('pos/ventas/{sale}/documento-electronico', [PosSaleController::class, 'fiscal'])->middleware(['permission:pos.sale.view', 'throttle:240,1'])->name('pos.sales.fiscal');
+        Route::post('pos/clientes/facturacion', [PosFiscalBuyerController::class, 'store'])->middleware('permission:pos.sale.fiscal_buyer')->name('pos.customers.fiscal.store');
+        Route::put('pos/clientes/{customer}/facturacion', [PosFiscalBuyerController::class, 'update'])->middleware('permission:pos.sale.fiscal_buyer')->name('pos.customers.fiscal.update');
         // Devoluciones en caja: de cualquier dia, buscando la venta por su numero.
         Route::get('pos/ventas/buscar', [PosReturnController::class, 'lookup'])->middleware('permission:pos.sale.refund')->name('pos.sales.lookup');
         Route::get('pos/ventas/{sale}/detalle', [PosReturnController::class, 'detail'])->middleware('permission:pos.sale.refund')->name('pos.sales.detail');
@@ -504,6 +522,8 @@ Route::middleware(['auth', 'verified.company', 'force.password.change'])->group(
         Route::get('ajustes/membresia/retorno', [MembershipSettingController::class, 'checkoutReturn'])->middleware('permission:settings.membership.view')->name('settings.membership.return');
         Route::put('ajustes/membresia/plan', [MembershipSettingController::class, 'schedule'])->middleware('permission:settings.membership.manage_payment')->name('settings.membership.plan');
         Route::get('ajustes/membresia/cobros/{charge}/comprobante', [MembershipSettingController::class, 'receipt'])->middleware('permission:settings.membership.view')->name('settings.membership.receipt');
+        Route::get('ajustes/membresia/facturas/{invoice}/pdf', [MembershipSettingController::class, 'invoice'])->middleware('permission:settings.membership.view')->name('settings.membership.invoice');
+        Route::get('ajustes/membresia/facturas/{invoice}/electronica/{format}', [MembershipSettingController::class, 'electronic'])->whereIn('format', ['pdf', 'xml'])->middleware('permission:settings.membership.view')->name('settings.membership.electronic');
 
         // Medios de pago de la empresa: los manuales y sus propias pasarelas. Las fijas
         // (`pasarelas`, `datafonos`, `transacciones`, `orden`) antes de las que llevan `{method}`.
@@ -525,7 +545,37 @@ Route::middleware(['auth', 'verified.company', 'force.password.change'])->group(
         Route::post('medios-pago/transacciones/{transaction}/conciliar', [TransactionController::class, 'reconcile'])->middleware('permission:payment_methods.transactions.reconcile')->name('payment_methods.transactions.reconcile');
         Route::put('medios-pago/{method}', [PaymentMethodController::class, 'update'])->middleware('permission:payment_methods.index.edit')->name('payment_methods.update');
         Route::patch('medios-pago/{method}/estado', [PaymentMethodController::class, 'toggle'])->middleware('permission:payment_methods.index.edit')->name('payment_methods.toggle');
+        Route::put('medios-pago/{method}/dian', [PaymentMethodController::class, 'dian'])->middleware('permission:payment_methods.index.edit')->name('payment_methods.dian');
         Route::delete('medios-pago/{method}', [PaymentMethodController::class, 'destroy'])->middleware('permission:payment_methods.index.delete')->name('payment_methods.destroy');
+
+        // Facturacion electronica: opcional por empresa. Las fijas antes de las que llevan parametro.
+        Route::get('facturacion-electronica', [FiscalOverviewController::class, 'index'])->middleware('permission:einvoicing.index.view')->name('einvoicing.index');
+        Route::post('facturacion-electronica/empezar', [FiscalOverviewController::class, 'start'])->middleware('permission:einvoicing.index.activate')->name('einvoicing.start');
+        Route::patch('facturacion-electronica/estado', [FiscalOverviewController::class, 'status'])->middleware('permission:einvoicing.index.activate')->name('einvoicing.status');
+        Route::get('facturacion-electronica/configuracion', [FiscalSetupController::class, 'index'])->middleware('permission:einvoicing.setup.view')->name('einvoicing.setup');
+        Route::put('facturacion-electronica/empresa', [FiscalProfileController::class, 'update'])->middleware('permission:einvoicing.setup.edit')->name('einvoicing.profile.update');
+        Route::put('facturacion-electronica/reglas', [FiscalRulesController::class, 'update'])->middleware('permission:einvoicing.setup.edit')->name('einvoicing.rules.update');
+        Route::post('facturacion-electronica/cuentas', [FiscalAccountController::class, 'store'])->middleware('permission:einvoicing.setup.connect')->name('einvoicing.accounts.store');
+        Route::put('facturacion-electronica/cuentas/{account}', [FiscalAccountController::class, 'update'])->middleware('permission:einvoicing.setup.connect')->name('einvoicing.accounts.update');
+        Route::post('facturacion-electronica/cuentas/{account}/usar', [FiscalAccountController::class, 'use'])->middleware('permission:einvoicing.setup.connect')->name('einvoicing.accounts.use');
+        Route::post('facturacion-electronica/cuentas/{account}/token', [FiscalAccountController::class, 'rotate'])->middleware('permission:einvoicing.setup.connect')->name('einvoicing.accounts.rotate');
+        Route::post('facturacion-electronica/cuentas/{account}/probar', [FiscalAccountController::class, 'test'])->middleware(['permission:einvoicing.setup.test', 'throttle:10,1'])->name('einvoicing.accounts.test');
+        Route::delete('facturacion-electronica/cuentas/{account}', [FiscalAccountController::class, 'destroy'])->middleware('permission:einvoicing.setup.connect')->name('einvoicing.accounts.destroy');
+        Route::post('facturacion-electronica/numeracion', [FiscalRangeController::class, 'store'])->middleware('permission:einvoicing.setup.edit')->name('einvoicing.ranges.store');
+        Route::post('facturacion-electronica/numeracion/sincronizar', [FiscalRangeController::class, 'sync'])->middleware(['permission:einvoicing.setup.edit', 'throttle:10,1'])->name('einvoicing.ranges.sync');
+        Route::put('facturacion-electronica/numeracion/{range}', [FiscalRangeController::class, 'update'])->middleware('permission:einvoicing.setup.edit')->name('einvoicing.ranges.update');
+        Route::put('facturacion-electronica/equivalencias', [FiscalMappingController::class, 'update'])->middleware('permission:einvoicing.setup.edit')->name('einvoicing.mappings.update');
+        Route::post('facturacion-electronica/pruebas', [FiscalTestDocumentController::class, 'store'])->middleware(['permission:einvoicing.setup.test', 'throttle:20,1'])->name('einvoicing.tests.store');
+        Route::get('facturacion-electronica/documentos', [FiscalDocumentController::class, 'index'])->middleware('permission:einvoicing.documents.view')->name('einvoicing.documents.index');
+        Route::get('facturacion-electronica/documentos/{document}', [FiscalDocumentController::class, 'show'])->middleware('permission:einvoicing.documents.view')->name('einvoicing.documents.show');
+        Route::post('facturacion-electronica/documentos/{document}/enviar', [FiscalDocumentController::class, 'send'])->middleware(['permission:einvoicing.documents.retry', 'throttle:30,1'])->name('einvoicing.documents.send');
+        Route::post('facturacion-electronica/documentos/{document}/reintentar', [FiscalDocumentController::class, 'retry'])->middleware('permission:einvoicing.documents.retry')->name('einvoicing.documents.retry');
+        Route::post('facturacion-electronica/documentos/{document}/corregir', [FiscalDocumentController::class, 'rebuild'])->middleware('permission:einvoicing.documents.retry')->name('einvoicing.documents.rebuild');
+        Route::post('facturacion-electronica/documentos/{document}/correo', [FiscalDocumentController::class, 'resend'])->middleware(['permission:einvoicing.documents.resend', 'throttle:10,1'])->name('einvoicing.documents.resend');
+        Route::get('facturacion-electronica/documentos/{document}/{format}', [FiscalDocumentController::class, 'download'])->whereIn('format', ['pdf', 'xml'])->middleware('permission:einvoicing.documents.download')->name('einvoicing.documents.download');
+        Route::get('catalogos/municipios', [MunicipalityController::class, 'search'])
+            ->middleware(['permission:einvoicing.setup.edit|customers.index.create|customers.index.edit|stores.index.create|stores.index.edit|pos.sale.fiscal_buyer', 'throttle:120,1'])
+            ->name('catalogs.municipalities');
 
         // Plazos de pago de la empresa: los usan el credito de clientes, los proveedores y las compras.
         Route::get('plazos-pago', [PaymentTermController::class, 'index'])->middleware('permission:payment_terms.index.view')->name('payment_terms.index');
@@ -583,7 +633,7 @@ Route::middleware(['auth', 'verified.company', 'force.password.change', 'super.a
     Route::put('empresas/{company}', [CompanyController::class, 'update'])->middleware('permission:companies.index.edit')->name('companies.update');
     Route::post('empresas/{company}/estado', [CompanyController::class, 'status'])->middleware('permission:companies.index.delete')->name('companies.status');
     Route::post('empresas/{company}/entrar', [CompanyController::class, 'enter'])->middleware('permission:companies.index.switch')->name('companies.enter');
-    Route::post('empresas/{company}/pagos', [CompanyController::class, 'recordPayment'])->middleware('permission:companies.index.edit')->name('companies.payments.store');
+    Route::put('empresas/{company}/facturacion', [MembershipBillingController::class, 'billingData'])->middleware('permission:platform.membership_billing.charge')->name('companies.billing.update');
     // Plan y funciones: excepciones al plan y precio especial, con vigencia y motivo.
     Route::post('empresas/{company}/excepciones', [CompanyEntitlementController::class, 'store'])->middleware('permission:companies.index.entitlements')->name('companies.entitlements.store');
     Route::post('empresas/{company}/excepciones/{exception}/terminar', [CompanyEntitlementController::class, 'end'])->middleware('permission:companies.index.entitlements')->name('companies.entitlements.end');
@@ -692,6 +742,56 @@ Route::middleware(['auth', 'verified.company', 'force.password.change', 'super.a
     Route::get('pasarelas-empresas', [CompanyGatewayProvidersController::class, 'index'])->middleware('permission:platform.gateway.view')->name('platform.company_gateways.index');
     Route::put('pasarelas-empresas', [CompanyGatewayProvidersController::class, 'update'])->middleware('permission:platform.gateway.edit')->name('platform.company_gateways.update');
 
+    // Cobros de membresia: facturas con saldo, pagos a mano, notas credito (retiro) y devoluciones.
+    // Las fijas antes de las que llevan {invoice}.
+    Route::get('cobros-membresia', [MembershipBillingController::class, 'index'])->middleware('permission:platform.membership_billing.view')->name('platform.membership_billing.index');
+    Route::post('cobros-membresia', [MembershipBillingController::class, 'store'])->middleware('permission:platform.membership_billing.charge')->name('platform.membership_billing.store');
+    Route::get('cobros-membresia/opciones/{company}', [MembershipBillingController::class, 'options'])->middleware('permission:platform.membership_billing.charge|platform.membership_billing.pay')->name('platform.membership_billing.options');
+    Route::post('cobros-membresia/pagos', [MembershipBillingController::class, 'pay'])->middleware(['permission:platform.membership_billing.pay', 'throttle:30,1'])->name('platform.membership_billing.payments.store');
+    Route::get('cobros-membresia/pagos/{charge}/soporte', [MembershipBillingController::class, 'paymentReceipt'])->middleware('permission:platform.membership_billing.view')->name('platform.membership_billing.payments.receipt');
+    Route::post('cobros-membresia/notas/{note}/devolucion', [MembershipBillingController::class, 'refund'])->middleware(['permission:platform.membership_billing.refund', 'throttle:30,1'])->name('platform.membership_billing.refund');
+    Route::get('cobros-membresia/notas/{note}/soporte', [MembershipBillingController::class, 'refundReceipt'])->middleware('permission:platform.membership_billing.view')->name('platform.membership_billing.refund_receipt');
+    Route::get('cobros-membresia/{invoice}', [MembershipBillingController::class, 'show'])->middleware('permission:platform.membership_billing.view')->name('platform.membership_billing.show');
+    Route::get('cobros-membresia/{invoice}/pdf', [MembershipBillingController::class, 'pdf'])->middleware('permission:platform.membership_billing.view')->name('platform.membership_billing.pdf');
+    Route::post('cobros-membresia/{invoice}/notas', [MembershipBillingController::class, 'credit'])->middleware(['permission:platform.membership_billing.credit', 'throttle:30,1'])->name('platform.membership_billing.credit');
+    Route::post('cobros-membresia/{invoice}/emitir', [MembershipBillingController::class, 'issue'])->middleware(['permission:platform.membership_billing.charge', 'throttle:30,1'])->name('platform.membership_billing.issue');
+
+    // Facturacion electronica: que conectores pueden usar las empresas y la UVT del año.
+    Route::get('facturacion-electronica', [PlatformEInvoicingController::class, 'index'])->middleware('permission:platform.einvoicing.view')->name('platform.einvoicing.index');
+    Route::put('facturacion-electronica', [PlatformEInvoicingController::class, 'update'])->middleware('permission:platform.einvoicing.edit')->name('platform.einvoicing.update');
+    Route::get('catalogos/municipios', [MunicipalityController::class, 'search'])
+        ->middleware(['permission:platform.einvoicing.issuer|platform.membership_billing.charge', 'throttle:120,1'])
+        ->name('platform.catalogs.municipalities');
+
+    // La plataforma como emisor de sus facturas de membresia: las mismas pantallas y controladores
+    // de una empresa, con el emisor como empresa activa (`platform.issuer`). Los nombres repiten los
+    // de la empresa tras `platform.einvoicing.issuer.` (`FiscalRoutes`, `fiscalRoute()` en el `.tsx`).
+    Route::prefix('facturacion-electronica/emisor')->middleware('platform.issuer')->name('platform.einvoicing.issuer.')->group(function () {
+        Route::get('/', [FiscalOverviewController::class, 'index'])->middleware('permission:platform.einvoicing.view')->name('index');
+        Route::post('empezar', [FiscalOverviewController::class, 'start'])->middleware('permission:platform.einvoicing.issuer')->name('start');
+        Route::patch('estado', [FiscalOverviewController::class, 'status'])->middleware('permission:platform.einvoicing.issuer')->name('status');
+        Route::get('configuracion', [FiscalSetupController::class, 'index'])->middleware('permission:platform.einvoicing.view')->name('setup');
+        Route::put('empresa', [FiscalProfileController::class, 'update'])->middleware('permission:platform.einvoicing.issuer')->name('profile.update');
+        Route::post('cuentas', [FiscalAccountController::class, 'store'])->middleware('permission:platform.einvoicing.issuer')->name('accounts.store');
+        Route::put('cuentas/{account}', [FiscalAccountController::class, 'update'])->middleware('permission:platform.einvoicing.issuer')->name('accounts.update');
+        Route::post('cuentas/{account}/usar', [FiscalAccountController::class, 'use'])->middleware('permission:platform.einvoicing.issuer')->name('accounts.use');
+        Route::post('cuentas/{account}/token', [FiscalAccountController::class, 'rotate'])->middleware('permission:platform.einvoicing.issuer')->name('accounts.rotate');
+        Route::post('cuentas/{account}/probar', [FiscalAccountController::class, 'test'])->middleware(['permission:platform.einvoicing.issuer', 'throttle:10,1'])->name('accounts.test');
+        Route::delete('cuentas/{account}', [FiscalAccountController::class, 'destroy'])->middleware('permission:platform.einvoicing.issuer')->name('accounts.destroy');
+        Route::post('numeracion', [FiscalRangeController::class, 'store'])->middleware('permission:platform.einvoicing.issuer')->name('ranges.store');
+        Route::post('numeracion/sincronizar', [FiscalRangeController::class, 'sync'])->middleware(['permission:platform.einvoicing.issuer', 'throttle:10,1'])->name('ranges.sync');
+        Route::put('numeracion/{range}', [FiscalRangeController::class, 'update'])->middleware('permission:platform.einvoicing.issuer')->name('ranges.update');
+        Route::put('equivalencias', [FiscalMappingController::class, 'update'])->middleware('permission:platform.einvoicing.issuer')->name('mappings.update');
+        Route::post('pruebas', [FiscalTestDocumentController::class, 'store'])->middleware(['permission:platform.einvoicing.issuer', 'throttle:20,1'])->name('tests.store');
+        Route::get('documentos', [FiscalDocumentController::class, 'index'])->middleware('permission:platform.einvoicing.view')->name('documents.index');
+        Route::get('documentos/{document}', [FiscalDocumentController::class, 'show'])->middleware('permission:platform.einvoicing.view')->name('documents.show');
+        Route::post('documentos/{document}/enviar', [FiscalDocumentController::class, 'send'])->middleware(['permission:platform.einvoicing.issuer', 'throttle:30,1'])->name('documents.send');
+        Route::post('documentos/{document}/reintentar', [FiscalDocumentController::class, 'retry'])->middleware('permission:platform.einvoicing.issuer')->name('documents.retry');
+        Route::post('documentos/{document}/corregir', [FiscalDocumentController::class, 'rebuild'])->middleware('permission:platform.einvoicing.issuer')->name('documents.rebuild');
+        Route::post('documentos/{document}/correo', [FiscalDocumentController::class, 'resend'])->middleware(['permission:platform.einvoicing.issuer', 'throttle:10,1'])->name('documents.resend');
+        Route::get('documentos/{document}/{format}', [FiscalDocumentController::class, 'download'])->whereIn('format', ['pdf', 'xml'])->middleware('permission:platform.einvoicing.view')->name('documents.download');
+    });
+
     // Mapas: el proveedor del buscador de la landing y del formulario de sedes.
     Route::get('mapas', [MapSettingsController::class, 'index'])->middleware('permission:platform.maps.view')->name('platform.maps.index');
     Route::put('mapas', [MapSettingsController::class, 'update'])->middleware('permission:platform.maps.edit')->name('platform.maps.update');
@@ -708,6 +808,13 @@ Route::match(['get', 'post'], 'webhooks/pagos/{provider}/{token}', PaymentWebhoo
     ->where(['provider' => 'wompi|mercadopago|payu|epayco|bold', 'token' => '[A-Za-z0-9]{20,64}'])
     ->middleware('throttle:240,1')
     ->name('webhooks.payments');
+
+// Avisos de los proveedores de facturacion electronica, una URL por cuenta. Fuera de CSRF; la
+// firma con el secreto de la cuenta y la relectura en el proveedor son la seguridad.
+Route::match(['get', 'post'], 'webhooks/facturacion/{provider}/{token}', FiscalWebhookController::class)
+    ->where(['provider' => '[a-z0-9_]+', 'token' => '[A-Za-z0-9]{20,64}'])
+    ->middleware('throttle:120,1')
+    ->name('webhooks.einvoicing');
 
 // La pagina a la que vuelve el celular del cliente despues de pagar un QR o link de la caja.
 Route::get('pago/{reference}', PublicPaymentController::class)->where('reference', 'PAY-[A-Z0-9]+')->middleware('throttle:60,1')->name('payments.public');

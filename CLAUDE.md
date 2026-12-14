@@ -704,6 +704,88 @@ leyendo el código.
   reusan la instancia del controlador (con sus servicios ya cargados): si cambias un ajuste de plataforma entre
   las dos, parte la prueba.
 
+### Facturación electrónica
+
+- **Es opcional**: sin fila en `fiscal_profiles` o fuera de `live`, nada emite. `FiscalActivation::emits()` (estado
+  `live` **y** plan con `einvoicing.*`) es la única pregunta; se memoriza por petición y el modelo la olvida al
+  guardarse. `setup` no emite: ahí se ensaya con «Probar» y el conector de prueba. El estado solo lo mueve
+  `FiscalActivation` (`start`, `moveTo`), y a `live` solo con la lista de requisitos completa.
+- **Un solo punto de entrada**: `FiscalDocumentService`, desde `SaleService` (`create` → `forSale`, `refund` →
+  `forRefund`, `cancel` → `forCancellation`), dentro de su transacción; el envío (`SendFiscalDocument`) va
+  `->onQueue('fiscal')->afterCommit()`. Si agregas otro camino que cree, devuelva o anule ventas, llámalo también.
+  Lo que ya pasó en el sistema anterior no emite: `HistoricalSaleService` no pasa por `create` y la devolución
+  importada llama `refund` con `einvoice: false`.
+- **El documento es una foto** (`fiscal_documents` + `fiscal_document_lines`): no se recalcula desde la venta ni
+  desde el maestro. «Corregir y reenviar» (`rebuild`) solo rehace emisor, adquirente y códigos, con el mismo
+  número y `revision + 1`; la clave de idempotencia con el proveedor es `uuid-revision`.
+- **El número fiscal no es `sales.number`**, y nunca cambia al reintentar. Sale de `FiscalNumbering` (rango vigente
+  de la caja, la sede o la empresa, por ambiente). Un documento con problemas nace rechazado y sin número: no gasta
+  numeración. Con `own_numbering` lo pone el proveedor en su respuesta.
+- **Conectores**: en `app/Fiscal/Providers`, implementan `FiscalProvider` (base `AbstractFiscalProvider`), van en
+  `FiscalProviderRegistry::DRIVERS` y reciben `CanonicalDocument`; el contrato verificado va en
+  `config/fiscal_<proveedor>.php` (como `fiscal_generic.php`). Que una empresa lo pueda usar lo decide la plataforma (`einvoicing.company_providers`).
+  El conector de prueba (`fake`) no se deja como cuenta de producción: `live` con él solo existe en las pruebas
+  (`FiscalProfileFactory`, `goLive()` de `CreatesFiscalSetup`).
+- **Despacho** (`FiscalDispatcher`, y `fiscal:dispatch` cada minuto como red): 408, 429, 5xx y la red caída se
+  reintentan con `BACKOFF_MINUTES`, el mismo número y la misma clave; otro 4xx es rechazo. Si no se sabe si llegó,
+  queda `processing` y se **consulta**, nunca se reenvía a ciegas. La consulta que dice «no existe» (`notFound()`)
+  devuelve a `pending`; como también es un `ERROR`, se revisa antes que el error genérico. La nota espera a que el
+  original tenga CUFE.
+- **La cola nunca toca `Sale`**, y la caja no escucha `einvoicing` (`Topics`: está en `sales`, no en `pos`): un
+  documento aceptado no recarga la caja en medio de un cobro.
+- **Venta en negativo**: la nota sale de `line_total`, no de `quantity × unit_price`; ahí ya vienen repartidos el
+  descuento, el cupón y el redondeo. Los totales del documento son los de la venta (`FiscalTotalsTest` lo mide).
+- **Datos del adquirente**: reglas, mensajes y normalización en `FiscalBuyerRules` (`rules`, `messages`,
+  `normalize`). `lang/es` no trae `validation.php`: una regla sin mensaje propio muestra la clave cruda. El pedido
+  guarda la foto en `orders.invoice_data` al crearse y la entrega se la pasa a la venta (`einvoice.buyer`):
+  cambiar después la ficha del cliente no cambia ese pedido.
+- **Medio de pago DIAN**: `payment_methods.dian_means_code` (al migrar, `cash` → `10` y `transfer` → `47`; lo
+  demás lo elige la empresa). El de `exchange` se edita aparte (`payment_methods.dian`). Lo que decide el contador
+  (Anexo A de `context/PROMPT_FACTURACION_ELECTRONICA.md`) no se programa distinto sin preguntar.
+- **Municipios**: la DIVIPOLA vive en `dane_municipalities` y la carga `fiscal:import-municipalities <csv>`; la
+  semilla solo trae los de la demostración. El buscador de la tienda (`storefront.municipalities`) pide sesión de
+  cliente, y `municipios` está en `Company::RESERVED_SLUGS`.
+- **Archivos**: PDF y XML en el disco privado (`Uploads::privateDisk()`). El cliente baja solo la suya, por
+  `storefront.orders.invoice`; un documento de prueba (`is_test`) nunca se le muestra.
+- **Códigos sin confirmar**: lo que está en `DianCatalog::UNCONFIRMED` (la unidad por paquete) bloquea la
+  activación hasta confirmarlo contra el anexo técnico vigente.
+
+### Facturas de membresía (la plataforma como emisor)
+
+- **Cada cobro tiene su factura** (`membership_invoices`, `FM-`; notas `membership_credit_notes`, `NCM-`). Solo
+  `MembershipInvoiceService` mueve `paid_total`, `credited_total` y `refunded_total`; el estado sale de esos tres
+  (`MembershipInvoice::deriveStatus`) y el saldo es total − pagado − acreditado + devuelto. Los consecutivos van en
+  el contador del emisor (`NumberSequenceService` con `PlatformIssuer::id()`).
+- **Una sola factura abierta por empresa**: «Generar cobro» y un pago sin factura revientan si hay una con saldo
+  (`assertNoOpenInvoice`); el pago en línea (`createPending`) cobra su saldo. La renovación programada se factura
+  antes de intentar la tarjeta (`forRenewal`, idempotente por la abierta), haya pasarela o no.
+- **Renueva el pago que salda, una vez**: `approveCharge` abona (`applyCharge`) y solo renueva con saldo ≤ 0 y
+  `renewed_at` vacío; un abono parcial queda como `PAYMENT_RECEIVED`. Un pago que llega a una factura ya saldada
+  estrena factura (paga el periodo siguiente). Una nota crédito nunca renueva.
+- **Valor distinto del precio = motivo**: el precio sale de `MembershipPricing` (`pricing()`); sin `price_reason`,
+  no pasa. Los precios incluyen IVA (`membership.vat_rate`, 19 por defecto) y la base sale con `Money::baseFromGross`.
+- **Nota crédito del retiro**: el super usuario elige días sin usar, periodo completo o valor a criterio
+  (`creditOptions`). Primero salda lo pendiente; lo que pase de ahí ya estaba pagado y queda por devolver, que se
+  registra aparte (`refund`, con soporte en el disco privado). Con retiro, `MembershipService::withdraw`: si la factura
+  es del periodo en curso cancela ya; si es de uno que no ha empezado, deja `membership_withdrawn_at` y termina al
+  vencer, sin gracia (`closeWithdrawn` en `membership:process`). Una empresa retirada no recibe recordatorios.
+- **El emisor es una empresa oculta**: `companies.is_platform_issuer`, escondida por `HidePlatformIssuerScope` en
+  toda consulta de `Company`. Solo la ven `Company::withIssuer()` y `PlatformIssuer` (`id()` la crea al primer uso,
+  con el marcador `EMISOR-PLATAFORMA` en `tax_id`: su NIT real vive en su `fiscal_profiles`, así no choca con el de
+  una empresa cliente). No tiene roles, sedes ni caja: el gancho `created` la salta. Si escribes código fiscal que
+  lea la empresa del documento, usa `withIssuer()`.
+- **Las pantallas de facturación son las mismas**: `platform.einvoicing.issuer.*` usa los controladores `Fiscal\*`
+  con el middleware `platform.issuer` (el emisor como empresa activa, antes de `SubstituteBindings`). Del lado del
+  servidor los enlaces salen de `FiscalRoutes::name()`; en el `.tsx`, de `fiscalRoute()`. Si agregas una ruta
+  `einvoicing.*` que la plataforma necesite, decláralo también en el grupo del emisor. Sin «Reglas» (no hay caja).
+- **Cuándo sale el documento**: la factura nacida por pagar sale al crearse, a crédito; la que nace con su pago,
+  después de abonarlo, de contado y con el medio DIAN del pago (`payment_means`). La nota referencia el documento
+  de la factura. El adquirente es la foto de `CompanyBillingData` (los datos que guarda el super usuario en
+  «Cobros y facturas», o los de la ficha mientras no lo haga); «Corregir y reenviar» la vuelve a leer. El emisor
+  respeta los conectores habilitados para las empresas.
+- **La empresa ve sus facturas** en Ajustes › Membresía (`settings.membership.invoice`, `.electronic`): solo las
+  suyas y solo documentos aceptados que no sean de prueba.
+
 ## Antes de dar algo por terminado
 
 ```bash

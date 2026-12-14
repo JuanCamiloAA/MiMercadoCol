@@ -3,9 +3,14 @@
 namespace App\Services;
 
 use App\Models\Category;
+use App\Models\FiscalDocument;
+use App\Models\FiscalNumberingRange;
+use App\Models\FiscalProfile;
+use App\Models\FiscalProviderAccount;
 use App\Models\Product;
 use App\Models\Sale;
 use App\Models\SalePayment;
+use App\Services\Fiscal\FiscalPresenter;
 use App\Support\Uploads;
 use Illuminate\Support\Carbon;
 
@@ -24,6 +29,7 @@ class SettingsPreviewService
     public function __construct(
         protected ReceiptService $receipts,
         protected PromotionService $promotions,
+        protected SettingsService $settings,
     ) {}
 
     /**
@@ -50,6 +56,61 @@ class SettingsPreviewService
             'qr' => $this->receipts->codeDataUri('qr', $sample['number']),
             // La canasta en negro que sale si se pide logo y la empresa no ha subido ninguno.
             'default_logo' => $this->receipts->defaultLogo(),
+            'fiscal' => $this->fiscalSample($companyId, $sale, $sample),
+        ];
+    }
+
+    /**
+     * El bloque del documento electronico en la vista previa: nulo con el modulo apagado. Si la
+     * venta de muestra tiene documento, el suyo; si no, uno de ejemplo marcado como tal.
+     *
+     * @param  array<string, mixed>  $sample
+     * @return array<string, mixed>|null
+     */
+    protected function fiscalSample(int $companyId, ?Sale $sale, array $sample): ?array
+    {
+        $status = FiscalProfile::query()->withoutGlobalScopes()->where('company_id', $companyId)->value('status');
+
+        if ($status === null || $status === FiscalProfile::STATUS_OFF) {
+            return null;
+        }
+
+        $real = $sale ? $this->receipts->fiscalFor($sale) : null;
+
+        if ($real) {
+            return [...$real, 'is_example' => false];
+        }
+
+        $invoice = $this->settings->get($companyId, 'einvoicing.pos_document') === 'invoice';
+        $range = FiscalNumberingRange::query()->withoutGlobalScopes()
+            ->where('company_id', $companyId)
+            ->where('environment', FiscalProviderAccount::ENV_PRODUCTION)
+            ->where('document_type', $invoice ? FiscalDocument::TYPE_INVOICE : FiscalDocument::TYPE_POS)
+            ->where('is_active', true)
+            ->orderBy('id')
+            ->first();
+        $prefix = $range?->prefix ?? ($invoice ? 'FE' : 'POS');
+        $code = hash('sha384', 'vista-previa-'.$companyId);
+
+        return [
+            'is_example' => true,
+            'title' => FiscalDocument::TYPE_LABELS[$invoice ? FiscalDocument::TYPE_INVOICE : FiscalDocument::TYPE_POS],
+            'number' => $prefix.($range?->from_number ?? 1),
+            'accepted' => true,
+            'test' => false,
+            'code_label' => $invoice ? 'CUFE' : 'CUDE',
+            'code' => $code,
+            'qr' => $this->receipts->codeDataUri('qr', 'https://catalogo-vpfe.dian.gov.co/document/searchqr?documentkey='.$code),
+            'resolution' => $range
+                ? app(FiscalPresenter::class)->resolutionText($range)
+                : 'Resolución DIAN 18760000000000, prefijo '.$prefix.', del 1 al 5000',
+            'software' => null,
+            'taxes' => (int) $sample['tax_total'] > 0
+                ? [['label' => 'IVA', 'base' => (int) $sample['subtotal'], 'amount' => (int) $sample['tax_total']]]
+                : [['label' => 'IVA 0 % (exento)', 'base' => (int) $sample['subtotal'], 'amount' => 0]],
+            'payment_form' => 'Contado',
+            'payment_means' => [],
+            'buyer' => null,
         ];
     }
 

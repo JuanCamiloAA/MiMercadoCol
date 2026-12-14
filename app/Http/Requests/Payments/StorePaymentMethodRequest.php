@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Payments;
 
+use App\Fiscal\DianCatalog;
 use App\Models\PaymentGatewayAccount;
 use App\Models\PaymentMethod;
 use App\Payments\Gateways\GatewayRegistry;
@@ -58,6 +59,8 @@ class StorePaymentMethodRequest extends FormRequest
             'fee_percent' => ['required', 'numeric', 'min:0', 'max:20'],
             'fee_fixed' => ['nullable', 'integer', 'min:0', 'max:1000000'],
             'is_active' => ['required', 'boolean'],
+            // El medio de pago para la DIAN: opcional mientras la facturacion electronica no este activa.
+            'dian_means_code' => ['nullable', 'string', Rule::in(array_keys(DianCatalog::PAYMENT_MEANS))],
 
             'availability' => ['nullable', 'array'],
             'availability.channels' => ['nullable', 'array'],
@@ -195,6 +198,11 @@ class StorePaymentMethodRequest extends FormRequest
 
         $data['availability'] = self::cleanAvailability((array) ($this->validated('availability') ?? []));
 
+        // Solo si el formulario lo trae: sin el campo, el medio conserva el suyo.
+        if ($this->has('dian_means_code')) {
+            $data['dian_means_code'] = $this->validated('dian_means_code') ?: null;
+        }
+
         return $data;
     }
 
@@ -271,6 +279,7 @@ class StorePaymentMethodRequest extends FormRequest
             'availability.schedule.*.days.required' => 'Elige los días de la franja.',
             'availability.schedule.*.from.date_format' => 'Usa la hora como 07:00.',
             'availability.schedule.*.to.regex' => 'Usa la hora como 21:00.',
+            'dian_means_code.in' => 'Elige un medio de pago de la lista de la DIAN.',
         ];
     }
 }

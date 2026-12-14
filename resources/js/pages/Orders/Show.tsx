@@ -58,6 +58,8 @@ interface OrderShowProps {
         delivered_at: string | null;
         cancel_reason: string | null;
         store: string | null;
+        /** Los datos de facturación que se pidieron con el pedido; null si sale a consumidor final. */
+        invoice: { name: string | null; document: string; email: string | null } | null;
         sale: { id: number; number: string; total: number } | null;
         /** Saldo a favor apartado al pedir; al entregar, lo que pagó. */
         store_credit_amount: number;
@@ -395,6 +397,16 @@ export default function OrderShow({ order, couriers, collectMethods, statusLabel
                                 </div>
                             )}
                         </dl>
+
+                        {order.invoice && (
+                            <div className="mt-3 rounded-control bg-[var(--surface-2)] px-3 py-2 text-[0.78125rem]">
+                                <p className="font-medium">Factura electrónica a nombre de {order.invoice.name ?? '—'}</p>
+                                <p className="text-[var(--muted)]">
+                                    {order.invoice.document}
+                                    {order.invoice.email && ` · ${order.invoice.email}`}
+                                </p>
+                            </div>
+                        )}
 
                         {order.cancel_reason && (
                             <p className="mt-3 rounded-control bg-[var(--danger-soft)] px-3 py-2 text-[0.78125rem] text-[var(--danger)]">{order.cancel_reason}</p>

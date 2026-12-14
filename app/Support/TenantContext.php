@@ -74,7 +74,9 @@ final class TenantContext
             return $cached;
         }
 
-        $company = Company::query()->find($id);
+        // Con el emisor: las pantallas de facturacion de la plataforma corren `within()` de el.
+        // El selector no deja elegirlo, porque lo valida contra `Company::query()`.
+        $company = Company::withIssuer()->find($id);
         $request->attributes->set('tenant.company', $company);
 
         return $company;

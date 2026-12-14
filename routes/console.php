@@ -16,3 +16,9 @@ Schedule::command('store-credit:expire')->dailyAt('02:30')->withoutOverlapping()
 // Pagos por pasarela: lo que vencio sin pagarse se cancela y libera lo apartado (inventario y saldo
 // a favor de los pedidos en linea). Cada minuto y sin solaparse.
 Schedule::command('payments:expire')->everyMinute()->withoutOverlapping();
+
+// Facturacion electronica: el barrido recoge lo que la cola no alcanzo (reintentos vencidos, lo que
+// sigue en proceso, lo tomado por un trabajo que murio y los PDF que no llegaron). Las alertas, una
+// vez al dia, a quien configura el modulo en cada empresa.
+Schedule::command('fiscal:dispatch')->everyMinute()->withoutOverlapping();
+Schedule::command('fiscal:alerts')->dailyAt('07:00')->withoutOverlapping();

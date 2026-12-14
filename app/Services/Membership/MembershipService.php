@@ -85,11 +85,12 @@ class MembershipService
      * Liquida un cobro aprobado: renueva el periodo que el cobro dice que pago.
      *
      * Idempotente por `reference`: un webhook repetido o una segunda lectura encuentran el
-     * cobro ya aprobado y no renuevan dos veces. Devuelve si hubo renovacion.
+     * cobro ya aprobado y no renuevan dos veces. Devuelve si lo aprobo ahora. Un abono que no
+     * salda su factura se aprueba sin renovar; renueva el pago que la deja en cero.
      */
-    public function approveCharge(MembershipCharge $charge, ?string $transactionId = null): bool
+    public function approveCharge(MembershipCharge $charge, ?string $transactionId = null, ?string $means = null): bool
     {
-        return DB::transaction(function () use ($charge, $transactionId) {
+        return DB::transaction(function () use ($charge, $transactionId, $means) {
             /** @var MembershipCharge $locked */
             $locked = MembershipCharge::query()->lockForUpdate()->findOrFail($charge->id);
 
@@ -101,28 +102,48 @@ class MembershipService
             $company = Company::query()->lockForUpdate()->findOrFail($locked->company_id);
             $previous = $company->membership_status;
 
-            // El periodo se recalcula al aprobar: si el cobro quedo pendiente dias, la empresa
-            // pudo pasar a gracia en el entretanto y el periodo arranca hoy.
-            $period = $this->nextPeriod($company);
-            $cycle = $locked->cycle ?? $period['cycle'];
-            $starts = $period['starts'];
-            $ends = $starts->copy()->addMonthsNoOverflow(max(1, (int) ($cycle?->months ?? 1)));
-
             $locked->forceFill([
                 'status' => MembershipCharge::STATUS_APPROVED,
                 'gateway_transaction_id' => $transactionId ?? $locked->gateway_transaction_id,
-                'paid_at' => now(),
-                'period_starts_at' => $starts,
-                'period_ends_at' => $ends,
+                'payment_means' => $locked->payment_means ?? $means,
+                // Un pago registrado a mano trae su fecha; el de la pasarela es de ahora.
+                'paid_at' => $locked->paid_at ?? now(),
                 'failure_reason' => null,
             ])->save();
 
-            $planChanged = $locked->membership_plan_id !== null && (int) $locked->membership_plan_id !== (int) $company->membership_plan_id;
+            // Todo pago abona una factura; la membresia se renueva cuando esa factura queda saldada,
+            // y una sola vez por factura.
+            $invoice = app(MembershipInvoiceService::class)->applyCharge($locked, $company);
+
+            if ($invoice->balance() > 0 || $invoice->renewed_at !== null) {
+                $this->record($company, CompanyMembershipEvent::PAYMENT_RECEIVED, [
+                    'reference' => $locked->reference,
+                    'invoice' => $invoice->number,
+                    'amount' => $locked->amount,
+                    'balance' => max(0, $invoice->balance()),
+                ], $locked->created_by_user_id ? User::query()->find($locked->created_by_user_id) : null);
+
+                return true;
+            }
+
+            // El periodo se recalcula al aprobar: si el cobro quedo pendiente dias, la empresa
+            // pudo pasar a gracia en el entretanto y el periodo arranca hoy.
+            $period = $this->nextPeriod($company);
+            $cycle = $invoice->cycle ?? $locked->cycle ?? $period['cycle'];
+            $starts = $period['starts'];
+            $ends = $starts->copy()->addMonthsNoOverflow(max(1, (int) ($cycle?->months ?? 1)));
+
+            $locked->forceFill(['period_starts_at' => $starts, 'period_ends_at' => $ends])->save();
+            $invoice->forceFill(['renewed_at' => now()])->save();
+            $planId = $invoice->membership_plan_id ?? $locked->membership_plan_id;
+            $cycleId = $invoice->billing_cycle_id ?? $locked->billing_cycle_id;
+
+            $planChanged = $planId !== null && (int) $planId !== (int) $company->membership_plan_id;
 
             $company->forceFill([
-                // El cobro dice que plan y ciclo pago: un cambio programado entra aqui.
-                'membership_plan_id' => $locked->membership_plan_id ?? $company->membership_plan_id,
-                'billing_cycle_id' => $locked->billing_cycle_id ?? $company->billing_cycle_id,
+                // La factura dice que plan y ciclo pago: un cambio programado entra aqui.
+                'membership_plan_id' => $planId ?? $company->membership_plan_id,
+                'billing_cycle_id' => $cycleId ?? $company->billing_cycle_id,
                 'next_membership_plan_id' => null,
                 'next_billing_cycle_id' => null,
                 'membership_status' => Company::MEMBERSHIP_ACTIVE,
@@ -130,10 +151,13 @@ class MembershipService
                 'membership_ends_at' => $ends,
                 'grace_ends_at' => null,
                 'next_charge_at' => $company->auto_renew ? $ends : null,
+                // Volvio a pagar: el retiro que hubiera quedo atras.
+                'membership_withdrawn_at' => null,
             ])->save();
 
             $this->record($company, CompanyMembershipEvent::RENEWED, [
                 'reference' => $locked->reference,
+                'invoice' => $invoice->number,
                 'amount' => $locked->amount,
                 'from' => $starts->toIso8601String(),
                 'until' => $ends->toIso8601String(),
@@ -192,6 +216,48 @@ class MembershipService
 
         $this->record($company, CompanyMembershipEvent::GRACE_STARTED, [
             'until' => $company->grace_ends_at?->toIso8601String(),
+        ]);
+    }
+
+    /**
+     * La empresa desiste del plan (nota credito de retiro). Desde hoy: cancelada ya. Desde un
+     * periodo que no ha empezado: conserva lo que pago hasta entonces, sin renovacion, y al
+     * vencer pasa a cancelada en vez de a gracia (`membership:process`).
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public function withdraw(Company $company, Carbon $from, string $reason, User $user, array $data = []): void
+    {
+        $now = now();
+        $immediate = $from->lte($now);
+        $endsAt = $immediate ? $now : $from->copy();
+
+        $company->forceFill([
+            'membership_status' => $immediate ? Company::MEMBERSHIP_CANCELLED : $company->membership_status,
+            'membership_ends_at' => $company->membership_ends_at && $company->membership_ends_at->lt($endsAt) ? $company->membership_ends_at : $endsAt,
+            'grace_ends_at' => null,
+            'auto_renew' => false,
+            'next_charge_at' => null,
+            'next_membership_plan_id' => null,
+            'next_billing_cycle_id' => null,
+            'membership_withdrawn_at' => $now,
+        ])->save();
+
+        $this->record($company, CompanyMembershipEvent::WITHDRAWN, [
+            ...$data,
+            'reason' => $reason,
+            'until' => $company->membership_ends_at?->toIso8601String(),
+            'immediate' => $immediate,
+        ], $user);
+    }
+
+    /** Vencio la membresia de una empresa que desistio: no hay gracia. */
+    public function closeWithdrawn(Company $company): void
+    {
+        $company->forceFill(['membership_status' => Company::MEMBERSHIP_CANCELLED, 'grace_ends_at' => null])->save();
+
+        $this->record($company, CompanyMembershipEvent::CANCELLED, [
+            'withdrawn_at' => $company->membership_withdrawn_at?->toIso8601String(),
         ]);
     }
 

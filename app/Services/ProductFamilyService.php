@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Fiscal\VatTreatment;
 use App\Models\Product;
 use App\Models\ProductAttribute;
 use App\Models\ProductAttributeValue;
@@ -23,7 +24,8 @@ use Illuminate\Validation\ValidationException;
 class ProductFamilyService
 {
     /** Lo que vive en la familia y se copia a cada subarticulo. */
-    public const COMMON = ['category_id', 'brand', 'supplier_id', 'tax_rate', 'general_description'];
+    // `vat_treatment` va con la tarifa: si no se copiara, una talla saldria exenta y otra excluida.
+    public const COMMON = ['category_id', 'brand', 'supplier_id', 'tax_rate', 'vat_treatment', 'general_description'];
 
     /** Lo propio de cada subarticulo que llega de la matriz. */
     protected const VARIANT_FIELDS = [
@@ -273,6 +275,7 @@ class ProductFamilyService
                     'general_description' => $product->general_description,
                     'supplier_id' => $product->supplier_id,
                     'tax_rate' => $product->tax_rate,
+                    'vat_treatment' => VatTreatment::normalize($product->tax_rate, $product->vat_treatment),
                     'attribute_1_id' => $attribute1->id,
                     'attribute_2_id' => $attribute2?->id,
                 ]);
@@ -346,8 +349,12 @@ class ProductFamilyService
             throw ValidationException::withMessages(['variants' => "la descripción general no coincide con la de «{$name}»"]);
         }
 
-        if ((float) $product->tax_rate !== (float) $family->tax_rate) {
-            throw ValidationException::withMessages(['variants' => "el IVA no coincide con el de «{$name}» (".(float) $family->tax_rate.'%)']);
+        // Tarifa y tratamiento juntos: exento y excluido son los dos al 0 % y no son lo mismo.
+        $own = VatTreatment::optionKey($product->tax_rate, $product->vat_treatment);
+        $theirs = VatTreatment::optionKey($family->tax_rate, $family->vat_treatment);
+
+        if ($own !== $theirs) {
+            throw ValidationException::withMessages(['variants' => "el IVA no coincide con el de «{$name}» (".(VatTreatment::OPTIONS[$theirs]['label'] ?? "IVA {$theirs} %").')']);
         }
     }
 
@@ -485,6 +492,11 @@ class ProductFamilyService
             'supplier_id' => ! empty($data['supplier_id']) ? (int) $data['supplier_id'] : null,
             'tax_rate' => (float) ($data['tax_rate'] ?? 0),
         ];
+
+        // Sin tratamiento en los datos, lo decide el gancho del modelo con lo que la familia ya tenia.
+        if (! empty($data['vat_treatment'])) {
+            $common['vat_treatment'] = VatTreatment::normalize($common['tax_rate'], (string) $data['vat_treatment']);
+        }
 
         foreach (['is_active', 'is_online_visible', 'is_featured'] as $flag) {
             if (array_key_exists($flag, $data)) {

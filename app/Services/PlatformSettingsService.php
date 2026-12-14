@@ -15,6 +15,8 @@ class PlatformSettingsService
         // Membresias
         'membership.grace_days' => 5,
         'membership.reminder_days' => [7, 3, 1],
+        // IVA de la factura de membresia. El precio del plan lo incluye: la base se saca hacia atras.
+        'membership.vat_rate' => 19,
 
         // Plataforma. Sin nombre propio se usa el de la aplicacion.
         'platform.name' => null,
@@ -58,6 +60,13 @@ class PlatformSettingsService
         // conectar las empresas a su propia cuenta. Apagar uno lo saca de la caja y la tienda de
         // todas sin tocar sus cuentas. No es la pasarela de las membresias.
         'payments.company_providers' => ['wompi', 'mercadopago', 'payu', 'epayco', 'bold'],
+
+        // Facturación electrónica de las empresas (Plataforma > Facturación electrónica): qué
+        // conectores pueden usar y la UVT del año (el tope de la caja se expresa en UVT). El
+        // genérico se enciende a mano: no viene aquí.
+        'einvoicing.company_providers' => ['fake'],
+        'einvoicing.uvt_value' => null, // en pesos; la plataforma la actualiza cada año
+        'einvoicing.uvt_year' => null,
 
         // Landing publica
         'landing.seo_title' => null,

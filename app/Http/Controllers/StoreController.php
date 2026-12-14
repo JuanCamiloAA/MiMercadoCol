@@ -2,8 +2,10 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\DaneMunicipality;
 use App\Models\Register;
 use App\Models\Store;
+use App\Services\Fiscal\FiscalBuyerRules;
 use App\Services\Membership\MembershipLimiter;
 use App\Support\Maps\MapConfig;
 use App\Support\TenantContext;
@@ -19,11 +21,18 @@ class StoreController extends Controller
     {
         $companyId = TenantContext::requireCompanyId();
 
-        $stores = Store::query()
+        $rows = Store::query()
             ->where('company_id', $companyId)
             ->withCount(['registers', 'employees'])
             ->orderBy('name')
+            ->get();
+        // El nombre de los municipios de las sedes, en una consulta.
+        $municipalities = DaneMunicipality::query()
+            ->whereIn('code', $rows->pluck('municipality_code')->filter()->unique()->values())
             ->get()
+            ->mapWithKeys(fn (DaneMunicipality $municipality) => [$municipality->code => $municipality->label()]);
+
+        $stores = $rows
             ->map(fn (Store $store) => [
                 'id' => $store->id,
                 'name' => $store->name,
@@ -37,6 +46,9 @@ class StoreController extends Controller
                 'closes_at' => substr((string) $store->closes_at, 0, 5),
                 'suggested_cash_base' => $store->suggested_cash_base,
                 'is_active' => (bool) $store->is_active,
+                'municipality_code' => $store->municipality_code,
+                'municipality_label' => $store->municipality_code ? ($municipalities[$store->municipality_code] ?? null) : null,
+                'postal_code' => $store->postal_code,
                 'registers_count' => $store->registers_count,
                 'employees_count' => $store->employees_count,
             ]);
@@ -107,7 +119,11 @@ class StoreController extends Controller
             'closes_at' => ['required', 'date_format:H:i', 'after:opens_at'],
             'suggested_cash_base' => ['required', 'integer', 'min:0'],
             'is_active' => ['boolean'],
+            // Facturacion electronica: el municipio DANE de la sede va en el documento.
+            'municipality_code' => ['nullable', 'string', 'size:5', FiscalBuyerRules::municipalityRule()],
+            'postal_code' => ['nullable', 'string', 'regex:/^\d{6}$/'],
         ], [
+            'postal_code.regex' => 'El código postal tiene seis dígitos.',
             'name.required' => 'Ponle un nombre a la sede.',
             'code.required' => 'El codigo es obligatorio.',
             'code.unique' => 'Ya hay una sede con ese codigo.',

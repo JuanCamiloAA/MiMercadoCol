@@ -50,6 +50,8 @@ function headerLines(header: string): string[] {
 export function ReceiptPreview({ draft, sample, company, store, headline, logo }: ReceiptPreviewProps) {
     const font = FONT_PX[draft.fontSize] ?? 11;
     const has = (field: string) => draft.fields.includes(field);
+    // El documento electrónico (o uno de ejemplo) cuando el módulo no está apagado.
+    const fiscal = sample.fiscal;
     const code = draft.code === 'barcode' ? sample.barcode : draft.code === 'qr' ? sample.qr : null;
 
     const paper: CSSProperties = {
@@ -98,6 +100,18 @@ export function ReceiptPreview({ draft, sample, company, store, headline, logo }
                     ))}
                 </div>
 
+                {fiscal && (
+                    <>
+                        {rule}
+                        <div style={{ textAlign: 'center' }}>
+                            <div style={{ fontWeight: 700 }}>{fiscal.title}</div>
+                            {fiscal.number && <div style={big}>{fiscal.number}</div>}
+                            {fiscal.is_example && <div style={small}>(Ejemplo: así sale con la facturación electrónica)</div>}
+                            {fiscal.test && <div style={{ ...small, fontWeight: 700 }}>Documento de prueba, sin validez fiscal</div>}
+                        </div>
+                    </>
+                )}
+
                 {rule}
 
                 <table style={{ width: '100%', borderCollapse: 'collapse' }}>
@@ -106,11 +120,19 @@ export function ReceiptPreview({ draft, sample, company, store, headline, logo }
                         {row('Fecha', sample.date)}
                         {has('cashier') && sample.cashier && row('Cajero', sample.cashier)}
                         {has('seller') && sample.seller && row('Vendedor', sample.seller)}
-                        {has('customer') && sample.customer && (
+                        {fiscal?.buyer ? (
                             <>
-                                {row('Cliente', sample.customer.name)}
-                                {row('Documento', sample.customer.document)}
+                                {row('Adquirente', fiscal.buyer.name ?? '')}
+                                {row('Documento', fiscal.buyer.document)}
                             </>
+                        ) : (
+                            has('customer') &&
+                            sample.customer && (
+                                <>
+                                    {row('Cliente', sample.customer.name)}
+                                    {row('Documento', sample.customer.document)}
+                                </>
+                            )
                         )}
                     </tbody>
                 </table>
@@ -154,7 +176,11 @@ export function ReceiptPreview({ draft, sample, company, store, headline, logo }
                 <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                     <tbody>
                         {row('Base', thousands(sample.subtotal))}
-                        {row('IVA', thousands(sample.tax_total))}
+                        {fiscal && fiscal.taxes.length > 0
+                            ? fiscal.taxes.map((tax, index) => (
+                                  <FragmentRows key={index}>{row(`${tax.label} sobre ${thousands(tax.base)}`, thousands(tax.amount))}</FragmentRows>
+                              ))
+                            : row('IVA', thousands(sample.tax_total))}
                         {sample.discount_total > 0 && row('Descuento', `− ${thousands(sample.discount_total)}`)}
                         {sample.rounding_total !== 0 &&
                             row('Ajuste al redondeo', `${sample.rounding_total > 0 ? '+ ' : '− '}${thousands(Math.abs(sample.rounding_total))}`)}
@@ -178,8 +204,35 @@ export function ReceiptPreview({ draft, sample, company, store, headline, logo }
                                 {row('Cambio', thousands(sample.change), true)}
                             </>
                         )}
+                        {fiscal?.payment_form && row('Forma de pago', fiscal.payment_form)}
+                        {fiscal && fiscal.payment_means.length > 0 && (
+                            <tr>
+                                <td colSpan={2} style={{ ...small, padding: '1px 0' }}>
+                                    Medios: {fiscal.payment_means.join(', ')}
+                                </td>
+                            </tr>
+                        )}
                     </tbody>
                 </table>
+
+                {fiscal && (
+                    <>
+                        {rule}
+                        <div style={{ ...small, textAlign: 'center' }}>
+                            {fiscal.accepted && fiscal.code ? (
+                                <>
+                                    <div style={{ fontWeight: 700 }}>{fiscal.code_label}</div>
+                                    <div style={{ wordBreak: 'break-all' }}>{fiscal.code}</div>
+                                    {fiscal.qr && <img src={fiscal.qr} alt={fiscal.code_label} style={{ display: 'block', margin: '6px auto 0', width: '26mm', height: '26mm' }} />}
+                                </>
+                            ) : (
+                                <div style={{ fontWeight: 700 }}>Documento electrónico en proceso</div>
+                            )}
+                            {fiscal.resolution && <div style={{ marginTop: 4 }}>{fiscal.resolution}</div>}
+                            {fiscal.software && <div>{fiscal.software}</div>}
+                        </div>
+                    </>
+                )}
 
                 {rule}
 

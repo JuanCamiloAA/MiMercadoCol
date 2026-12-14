@@ -5,10 +5,12 @@ namespace App\Services\Platform;
 use App\Models\BillingCycle;
 use App\Models\CompanySignup;
 use App\Models\MembershipCharge;
+use App\Models\MembershipInvoice;
 use App\Models\MembershipPlan;
 use App\Models\PlatformLead;
 use App\Notifications\Platform\CompanyWelcome;
 use App\Services\Membership\MembershipBillingService;
+use App\Services\Membership\MembershipInvoiceService;
 use App\Services\Membership\MembershipPricing;
 use App\Services\Payments\WompiService;
 use Illuminate\Support\Facades\DB;
@@ -178,7 +180,7 @@ class SignupService
         $company = $result->company;
 
         // El cobro que pago la contratacion, para que aparezca en el historial de la empresa.
-        MembershipCharge::query()->create([
+        $charge = MembershipCharge::query()->create([
             'company_id' => $company->id,
             'membership_plan_id' => $signup->membership_plan_id,
             'billing_cycle_id' => $signup->billing_cycle_id,
@@ -194,7 +196,14 @@ class SignupService
             'attempts' => 1,
             'charged_at' => $signup->created_at,
             'paid_at' => now(),
+            'payment_means' => '47',
         ]);
+
+        // Y su factura, ya pagada: la membresia la arranco el aprovisionamiento, no este pago.
+        if ((int) $charge->amount > 0) {
+            $invoice = app(MembershipInvoiceService::class)->applyCharge($charge, $company, MembershipInvoice::SOURCE_SIGNUP);
+            $invoice->forceFill(['renewed_at' => now()])->save();
+        }
 
         return $result;
     }

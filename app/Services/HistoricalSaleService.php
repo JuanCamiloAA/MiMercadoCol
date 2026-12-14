@@ -25,6 +25,10 @@ use Illuminate\Validation\ValidationException;
  * Lo que si se respeta: totales con `SaleTotalsCalculator`, numero propio del consecutivo (prefijo
  * `PREFIX`), el del sistema anterior en `legacy_number`, sin turno de caja (no entra a ningun
  * arqueo) y el saldo del cliente recalculado por `CreditService`.
+ *
+ * Tampoco emite documento electronico: como no pasa por `create()`, `FiscalDocumentService` no se
+ * entera, y asi debe ser. Lo que se facturo, se facturo en el sistema anterior. Sus devoluciones
+ * tampoco emiten nota (ver `SaleReturnHistoryImport`).
  */
 class HistoricalSaleService
 {

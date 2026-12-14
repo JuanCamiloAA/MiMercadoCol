@@ -2,6 +2,7 @@ import { router, useForm } from '@inertiajs/react';
 import { ArrowLeftIcon } from '@phosphor-icons/react';
 import { type FormEvent, useMemo } from 'react';
 import { type GalleryImage, ImageGalleryField } from '@/components/catalog/ImageGalleryField';
+import { type VatOption, VatSelect } from '@/components/catalog/VatSelect';
 import { Button, ButtonLink } from '@/components/ui/Button';
 import { Card, CardHeader } from '@/components/ui/Card';
 import { Checkbox, Input, Select, Textarea } from '@/components/ui/Field';
@@ -28,6 +29,7 @@ interface ProductFormProps {
         wholesale_price: number | null;
         online_price: number | null;
         tax_rate: number;
+        vat_treatment: string;
         min_stock: number;
         track_lots: boolean;
         allow_negative_stock: boolean;
@@ -45,6 +47,7 @@ interface ProductFormProps {
     images?: (GalleryImage & { path: string })[];
     /** Cuántas fotos se le montan a cada artículo (Ajustes > Catálogo). */
     imageLimit: number;
+    vatOptions: VatOption[];
 }
 
 const UNITS = [
@@ -55,13 +58,7 @@ const UNITS = [
     { value: 'pack', label: 'Paquete' },
 ];
 
-const TAX_RATES = [
-    { value: 0, label: 'Exento (0 %)' },
-    { value: 5, label: 'IVA 5 %' },
-    { value: 19, label: 'IVA 19 %' },
-];
-
-export default function ProductForm({ mode, product, categories, suppliers, stores, initialStocks, images = [], imageLimit }: ProductFormProps) {
+export default function ProductForm({ mode, product, categories, suppliers, stores, initialStocks, images = [], imageLimit, vatOptions }: ProductFormProps) {
     const family = product?.family ?? null;
     const { data, setData, post, processing, errors, transform } = useForm({
         category_id: product?.category_id ?? (categories[0]?.value ?? 0),
@@ -78,6 +75,7 @@ export default function ProductForm({ mode, product, categories, suppliers, stor
         wholesale_price: product?.wholesale_price ?? '',
         online_price: product?.online_price ?? '',
         tax_rate: product?.tax_rate ?? 19,
+        vat_treatment: product?.vat_treatment ?? 'taxed',
         min_stock: product?.min_stock ?? 0,
         track_lots: product?.track_lots ?? false,
         allow_negative_stock: product?.allow_negative_stock ?? false,
@@ -266,14 +264,13 @@ export default function ProductForm({ mode, product, categories, suppliers, stor
                                     error={errors.price}
                                     prefix="$"
                                 />
-                                <Select
-                                    label="IVA"
-                                    required
+                                <VatSelect
                                     disabled={Boolean(family)}
-                                    options={TAX_RATES}
-                                    value={data.tax_rate}
-                                    onChange={(event) => setData('tax_rate', Number(event.target.value))}
-                                    error={errors.tax_rate}
+                                    options={vatOptions}
+                                    rate={data.tax_rate}
+                                    treatment={data.vat_treatment}
+                                    onChange={(value) => setData((current) => ({ ...current, ...value }))}
+                                    error={errors.tax_rate ?? errors.vat_treatment}
                                 />
                                 <Input
                                     label="Existencia mínima"

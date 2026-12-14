@@ -1,15 +1,16 @@
-import { router } from '@inertiajs/react';
+import { router, useForm } from '@inertiajs/react';
 import { DotsSixVerticalIcon, PencilSimpleIcon, PlusIcon, TrashIcon, WarningCircleIcon } from '@phosphor-icons/react';
 import { useMemo, useState } from 'react';
 import { paymentIcon } from '@/components/payments/payment-icons';
 import { Button } from '@/components/ui/Button';
 import { Card, CardHeader } from '@/components/ui/Card';
-import { Toggle } from '@/components/ui/Field';
+import { Select, Toggle } from '@/components/ui/Field';
 import { Badge, PageHeader } from '@/components/ui/Misc';
 import { ConfirmDialog } from '@/components/ui/Modal';
 import { EmptyState } from '@/components/ui/Table';
 import AppLayout from '@/layouts/AppLayout';
 import { cn } from '@/lib/cn';
+import { useEInvoicing } from '@/lib/einvoicing';
 import { money } from '@/lib/format';
 import { usePermission } from '@/lib/permissions';
 import MethodFormModal, { type AccountOption, type KindOption, type MethodRow, type StoreOption } from '@/pages/PaymentMethods/components/MethodFormModal';
@@ -23,6 +24,47 @@ interface Props {
     icons: string[];
     /** Los grupos del checkout de la tienda (en línea, al recibir, crédito). */
     groupLabels: Record<string, string>;
+    paymentMeans: { value: string; label: string }[];
+    /** El cambio por devolución: no se configura, solo se le pone su medio DIAN. */
+    exchange: { id: number; name: string; dian_means_code: string | null } | null;
+}
+
+/**
+ * El medio DIAN del cambio por devolución. No aparece en la lista porque no se configura, pero el
+ * documento de la venta nueva lo lleva.
+ */
+function ExchangeDian({ exchange, paymentMeans, canEdit }: { exchange: NonNullable<Props['exchange']>; paymentMeans: Props['paymentMeans']; canEdit: boolean }) {
+    const form = useForm({ dian_means_code: exchange.dian_means_code ?? '' });
+
+    return (
+        <Card>
+            <CardHeader title={`«${exchange.name}»`} description="Lo usa la caja cuando cambia un artículo devuelto. Solo se le define el medio para la DIAN." />
+            <form
+                className="flex items-end gap-2"
+                onSubmit={(event) => {
+                    event.preventDefault();
+                    form.put(route('payment_methods.dian', exchange.id), { preserveScroll: true });
+                }}
+            >
+                <div className="flex-1">
+                    <Select
+                        label="Medio de pago para la DIAN"
+                        options={paymentMeans}
+                        placeholder="Sin definir"
+                        value={form.data.dian_means_code}
+                        disabled={!canEdit}
+                        onChange={(event) => form.setData('dian_means_code', event.target.value)}
+                        error={form.errors.dian_means_code}
+                    />
+                </div>
+                {canEdit && (
+                    <Button type="submit" variant="secondary" loading={form.processing} disabled={!form.isDirty}>
+                        Guardar
+                    </Button>
+                )}
+            </form>
+        </Card>
+    );
 }
 
 /** En qué canales sale un medio según su tipo y su regla `channels`. */
@@ -76,8 +118,9 @@ function rulesSummary(method: MethodRow, stores: StoreOption[]): string[] {
  * Medios de pago: lo que la empresa ofrece para cobrar, en la caja y en la tienda. El orden de
  * esta lista es el orden en que aparecen.
  */
-export default function PaymentMethodsIndex({ methods, kinds, accounts, stores, icons, groupLabels }: Props) {
+export default function PaymentMethodsIndex({ methods, kinds, accounts, stores, icons, groupLabels, paymentMeans, exchange }: Props) {
     const { can } = usePermission();
+    const einvoicing = useEInvoicing();
     const canEdit = can('payment_methods.index.edit');
     const [editing, setEditing] = useState<MethodRow | null>(null);
     const [creating, setCreating] = useState(false);
@@ -154,6 +197,7 @@ export default function PaymentMethodsIndex({ methods, kinds, accounts, stores, 
                                                 {channelsOf(method).includes('online') && <Badge tone="info">Tienda</Badge>}
                                                 {method.is_system && <Badge>Del sistema</Badge>}
                                                 {!method.is_active && <Badge tone="warn">Apagado</Badge>}
+                                                {einvoicing.visible && method.is_active && !method.dian_means_code && <Badge tone="warn">Sin medio DIAN</Badge>}
                                             </div>
                                             <p className="mt-0.5 truncate text-[0.75rem] text-[var(--muted)]">
                                                 {[method.gateway_label, ...summary, method.fee_percent > 0 || method.fee_fixed > 0 ? `comisión ${method.fee_percent} %${method.fee_fixed > 0 ? ` + ${money(method.fee_fixed)}` : ''}` : null, method.used > 0 ? `${method.used} cobros` : null]
@@ -189,12 +233,22 @@ export default function PaymentMethodsIndex({ methods, kinds, accounts, stores, 
                 </Card>
 
                 <div className="flex flex-col gap-5">
+                    {einvoicing.visible && exchange && <ExchangeDian exchange={exchange} paymentMeans={paymentMeans} canEdit={canEdit} />}
                     <Preview title="Así se ve en la caja" description="Los encendidos para la caja, en este orden. Las reglas de horario y monto se miden al cobrar." methods={preview('pos')} channel="pos" groupLabels={groupLabels} />
                     <Preview title="Así se ve en la tienda" description="Agrupados como los ve el cliente al pagar." methods={preview('online')} channel="online" groupLabels={groupLabels} />
                 </div>
             </div>
 
-            <MethodFormModal open={creating || editing !== null} onClose={() => (setCreating(false), setEditing(null))} method={editing} kinds={kinds} accounts={accounts} stores={stores} icons={icons} />
+            <MethodFormModal
+                open={creating || editing !== null}
+                onClose={() => (setCreating(false), setEditing(null))}
+                method={editing}
+                kinds={kinds}
+                accounts={accounts}
+                stores={stores}
+                icons={icons}
+                paymentMeans={paymentMeans}
+            />
 
             <ConfirmDialog
                 open={deleting !== null}

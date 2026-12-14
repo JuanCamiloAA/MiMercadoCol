@@ -55,7 +55,7 @@ class PermissionHelper
                     'sale' => [
                         'display' => 'Venta',
                         'route' => 'pos.index',
-                        'actions' => ['view', 'create', 'discount', 'credit', 'cancel', 'suspend', 'refund', 'service_remove', 'service_reduce', 'service_increase', 'service_add', 'gateway'],
+                        'actions' => ['view', 'create', 'discount', 'credit', 'cancel', 'suspend', 'refund', 'service_remove', 'service_reduce', 'service_increase', 'service_add', 'gateway', 'fiscal_buyer'],
                         'labels' => [
                             'view' => 'Abrir el punto de venta',
                             'create' => 'Registrar ventas',
@@ -69,6 +69,7 @@ class PermissionHelper
                             'service_increase' => 'Usar más cantidad de un artículo del servicio',
                             'service_add' => 'Agregar a un servicio un artículo que no trae',
                             'gateway' => 'Cobrar con QR, link de pago o datáfono integrado',
+                            'fiscal_buyer' => 'Registrar y corregir los datos de facturación del cliente desde la caja',
                         ],
                     ],
                 ],
@@ -752,6 +753,47 @@ class PermissionHelper
                 ],
             ],
 
+            // Opcional: la empresa decide si factura electronicamente desde el sistema. Ningun plan lo
+            // recibe solo (no esta en `Entitlements::LEGACY_BASE`): lo decide la plataforma.
+            'einvoicing' => [
+                'display' => 'Facturación electrónica',
+                'icon' => 'Invoice',
+                'order' => 21,
+                'pages' => [
+                    'index' => [
+                        'display' => 'Resumen',
+                        'route' => 'einvoicing.index',
+                        'actions' => ['view', 'activate'],
+                        'labels' => [
+                            'view' => 'Ver el estado de la facturación electrónica',
+                            'activate' => 'Empezar, activar y apagar la facturación electrónica',
+                        ],
+                    ],
+                    'setup' => [
+                        'display' => 'Configuración',
+                        'route' => 'einvoicing.setup',
+                        'actions' => ['view', 'edit', 'connect', 'test'],
+                        'labels' => [
+                            'view' => 'Ver la configuración',
+                            'edit' => 'Editar los datos fiscales, la numeración, las equivalencias y las reglas',
+                            'connect' => 'Conectar cuentas del proveedor, cambiar llaves y rotar el token del webhook',
+                            'test' => 'Probar la conexión y enviar documentos de prueba',
+                        ],
+                    ],
+                    'documents' => [
+                        'display' => 'Documentos',
+                        'route' => 'einvoicing.documents.index',
+                        'actions' => ['view', 'retry', 'download', 'resend'],
+                        'labels' => [
+                            'view' => 'Ver los documentos electrónicos',
+                            'retry' => 'Enviar, reintentar y corregir documentos',
+                            'download' => 'Descargar el PDF y el XML',
+                            'resend' => 'Reenviar el documento al correo del adquirente',
+                        ],
+                    ],
+                ],
+            ],
+
             'payment_terms' => [
                 'display' => 'Plazos de pago',
                 'icon' => 'CalendarCheck',
@@ -864,6 +906,28 @@ class PermissionHelper
                         'display' => 'Pasarela de pagos',
                         'route' => 'platform.gateway.index',
                         'actions' => ['view', 'edit'],
+                    ],
+                    'einvoicing' => [
+                        'display' => 'Facturación electrónica',
+                        'route' => 'platform.einvoicing.index',
+                        'actions' => ['view', 'edit', 'issuer'],
+                        'labels' => [
+                            'view' => 'Ver los conectores de facturación, el estado de las empresas y los documentos de la plataforma',
+                            'edit' => 'Elegir los conectores que pueden usar las empresas y cargar la UVT',
+                            'issuer' => 'Configurar la plataforma como emisor de sus facturas de membresía y gestionar sus documentos',
+                        ],
+                    ],
+                    'membership_billing' => [
+                        'display' => 'Cobros de membresía',
+                        'route' => 'platform.membership_billing.index',
+                        'actions' => ['view', 'charge', 'pay', 'credit', 'refund'],
+                        'labels' => [
+                            'view' => 'Ver las facturas, pagos y notas de las membresías',
+                            'charge' => 'Generar cobros y editar los datos de facturación de las empresas',
+                            'pay' => 'Registrar pagos recibidos por fuera',
+                            'credit' => 'Hacer notas crédito y registrar el retiro de una empresa',
+                            'refund' => 'Registrar la devolución de la plata',
+                        ],
                     ],
                     'maps' => [
                         'display' => 'Mapas',
@@ -1076,6 +1140,8 @@ class PermissionHelper
                 'pos.sale.service_increase',
                 // Cobrar con el QR o el datafono de la pasarela de la empresa.
                 'pos.sale.gateway',
+                // Registrar los datos de facturacion de quien pide factura electronica.
+                'pos.sale.fiscal_buyer',
             ],
             'bodega' => array_merge(
                 [
@@ -1169,7 +1235,9 @@ class PermissionHelper
      */
     protected static function supervisorPermissions(): array
     {
-        $excludedModules = ['users', 'roles', 'stores'];
+        // La facturacion electronica es decision del administrador (y su migracion no se la da al
+        // supervisor); el supervisor solo registra los datos de facturacion en la caja.
+        $excludedModules = ['users', 'roles', 'stores', 'einvoicing'];
         $excludedPermissions = [
             'settings.index.edit',
             // La cara de la empresa (logo, color, menu) es decision del administrador.

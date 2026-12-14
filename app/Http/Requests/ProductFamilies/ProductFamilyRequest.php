@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\ProductFamilies;
 
+use App\Fiscal\VatTreatment;
 use App\Models\Product;
 use App\Models\ProductAttributeValue;
 use App\Models\ProductFamilyImage;
@@ -38,6 +39,7 @@ abstract class ProductFamilyRequest extends FormRequest
             'brand' => ['nullable', 'string', 'max:60'],
             'supplier_id' => ['nullable', 'integer', $inCompany('suppliers')],
             'tax_rate' => ['required', 'numeric', Rule::in(Product::TAX_RATES)],
+            'vat_treatment' => VatTreatment::rule(),
             'description' => ['nullable', 'string', 'max:2000'],
             'attribute_1_id' => ['required', 'integer', $inCompany('product_attributes')],
             'attribute_2_id' => ['nullable', 'integer', 'different:attribute_1_id', $inCompany('product_attributes')],
@@ -98,6 +100,7 @@ abstract class ProductFamilyRequest extends FormRequest
     public function after(): array
     {
         return [
+            fn (Validator $validator) => VatTreatment::check($validator, $this->input('tax_rate'), $this->input('vat_treatment')),
             fn (Validator $validator) => $this->checkMatrix($validator),
             fn (Validator $validator) => app(CatalogImages::class)->check(
                 $validator,

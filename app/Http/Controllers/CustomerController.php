@@ -2,20 +2,24 @@
 
 namespace App\Http\Controllers;
 
+use App\Fiscal\DianCatalog;
+use App\Http\Requests\Customers\StoreCustomerRequest;
+use App\Http\Requests\Customers\UpdateCustomerRequest;
 use App\Models\Customer;
 use App\Models\CustomerBalance;
 use App\Models\CustomerReturn;
+use App\Models\DaneMunicipality;
 use App\Models\Order;
 use App\Models\Sale;
 use App\Models\StoreCreditMovement;
 use App\Services\CreditService;
+use App\Services\Fiscal\FiscalBuyerRules;
 use App\Services\PaymentTermService;
 use App\Services\StoreCreditService;
 use App\Support\TenantContext;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -59,17 +63,17 @@ class CustomerController extends Controller
                 'blocked' => (int) Customer::query()->where('company_id', $companyId)->where('credit_blocked', true)->count(),
                 'online' => (int) Customer::query()->where('company_id', $companyId)->where('is_online_user', true)->count(),
             ],
-            'documentTypes' => Customer::DOCUMENT_TYPES,
+            ...$this->fiscalCatalog(),
             // El plazo de credito se elige de la lista de la empresa, no se escribe a mano.
             'paymentTerms' => $this->terms->options($companyId),
             'defaultPaymentTermId' => $this->terms->defaultFor($companyId, PaymentTermService::TYPE_CUSTOMERS)?->id,
         ]);
     }
 
-    public function store(Request $request): RedirectResponse
+    public function store(StoreCustomerRequest $request): RedirectResponse
     {
         $companyId = TenantContext::requireCompanyId();
-        $validated = $this->withTerm($this->validateCustomer($request, $companyId), $companyId);
+        $validated = $this->withTerm($request->customerAttributes(), $companyId);
 
         $password = $validated['password'] ?? null;
         unset($validated['password']);
@@ -84,11 +88,11 @@ class CustomerController extends Controller
         return back()->with('success', 'El cliente quedo creado.');
     }
 
-    public function update(Request $request, Customer $customer): RedirectResponse
+    public function update(UpdateCustomerRequest $request, Customer $customer): RedirectResponse
     {
         $this->authorizeCompany($customer);
 
-        $validated = $this->withTerm($this->validateCustomer($request, $customer->company_id, $customer->id), $customer->company_id, $customer->payment_term_id);
+        $validated = $this->withTerm($request->customerAttributes(), $customer->company_id, $customer->payment_term_id);
         $password = $validated['password'] ?? null;
         unset($validated['password']);
 
@@ -130,7 +134,13 @@ class CustomerController extends Controller
                 'credit_term_days' => $customer->credit_term_days,
                 'blocked_reason' => $customer->blocked_reason,
                 'is_online_user' => (bool) $customer->is_online_user,
+                'is_generic' => $customer->isGenericConsumer(),
+                'municipality_label' => $customer->municipality_code
+                    ? DaneMunicipality::query()->find($customer->municipality_code)?->label()
+                    : null,
             ]),
+            ...$this->fiscalCatalog(),
+            'fiscalMissing' => app(FiscalBuyerRules::class)->missing($customer),
             'sales' => Sale::query()
                 ->where('customer_id', $customer->id)
                 ->orderByDesc('sold_at')
@@ -233,41 +243,33 @@ class CustomerController extends Controller
             'balance' => $customer->currentBalance(),
             'overdue_balance' => (int) ($customer->balance?->overdue_balance ?? 0),
             'available_credit' => $customer->availableCredit(),
+            // Datos de facturacion: la ficha los guarda aunque el modulo este apagado.
+            'check_digit' => $customer->check_digit,
+            'person_type' => $customer->person_type,
+            'first_names' => $customer->first_names,
+            'last_names' => $customer->last_names,
+            'vat_responsible' => $customer->vat_responsible,
+            'responsibilities' => $customer->responsibilities ?? [],
+            'municipality_code' => $customer->municipality_code,
+            'postal_code' => $customer->postal_code,
+            'invoice_email' => $customer->invoice_email,
         ];
     }
 
     /**
+     * Lo que pinta la seccion «Datos de facturación» y el selector de documento.
+     *
      * @return array<string, mixed>
      */
-    protected function validateCustomer(Request $request, int $companyId, ?int $ignoreId = null): array
+    protected function fiscalCatalog(): array
     {
-        return $request->validate([
-            'document_type' => ['required', Rule::in(Customer::DOCUMENT_TYPES)],
-            'document_number' => [
-                'required', 'string', 'max:40',
-                Rule::unique('customers', 'document_number')->ignore($ignoreId)->where(fn ($query) => $query->where('company_id', $companyId)),
-            ],
-            'name' => ['required', 'string', 'max:120'],
-            'business_name' => ['nullable', 'string', 'max:120'],
-            'email' => ['nullable', 'email', 'max:120'],
-            'phone' => ['nullable', 'string', 'max:30'],
-            'address' => ['nullable', 'string', 'max:160'],
-            'neighborhood' => ['nullable', 'string', 'max:80'],
-            'delivery_notes' => ['nullable', 'string', 'max:160'],
-            'credit_enabled' => ['boolean'],
-            'credit_limit' => ['required_if:credit_enabled,true', 'integer', 'min:0'],
-            'payment_term_id' => ['required_if:credit_enabled,true', 'nullable', 'integer'],
-            'is_online_user' => ['boolean'],
-            'password' => ['nullable', 'string', 'min:8', 'max:60'],
-            'is_active' => ['boolean'],
-        ], [
-            'document_number.required' => 'El documento es obligatorio.',
-            'document_number.unique' => 'Ya hay un cliente con ese documento.',
-            'name.required' => 'El nombre es obligatorio.',
-            'credit_limit.required_if' => 'Indica el cupo del cliente.',
-            'payment_term_id.required_if' => 'Elige el plazo de pago.',
-            'password.min' => 'La contrasena debe tener al menos 8 caracteres.',
-        ]);
+        $screens = DianCatalog::forScreens();
+
+        return [
+            'documentTypes' => Customer::documentTypeOptions(),
+            'personTypes' => $screens['person_types'],
+            'responsibilities' => $screens['responsibilities'],
+        ];
     }
 
     /**

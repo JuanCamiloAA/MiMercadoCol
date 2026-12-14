@@ -1,9 +1,12 @@
 import { router, useForm, usePage } from '@inertiajs/react';
 import { TicketIcon, XIcon } from '@phosphor-icons/react';
 import { type FormEvent, useEffect, useState } from 'react';
+import type { FiscalOption } from '@/components/fiscal/FiscalBuyerFields';
+import { InvoiceDataForm } from '@/components/fiscal/InvoiceDataForm';
 import { paymentIcon, type PresentedPaymentMethod } from '@/components/payments/payment-icons';
 import StoreLayout from '@/layouts/StoreLayout';
 import { cn } from '@/lib/cn';
+import { type FiscalBuyerData, invoiceErrors, invoiceForm } from '@/lib/einvoicing';
 import { money, number, UNIT_SHORT } from '@/lib/format';
 
 interface SlotRow {
@@ -48,6 +51,14 @@ interface CheckoutProps {
     customer: { name: string; phone: string | null; address: string | null; neighborhood: string | null; delivery_notes: string | null };
     /** Saldo a favor disponible por devoluciones. */
     storeCredit: number;
+    /** La casilla de la factura electrónica; null si la empresa no factura en línea. */
+    einvoice: {
+        data: FiscalBuyerData;
+        municipality_label: string | null;
+        document_types: FiscalOption[];
+        person_types: FiscalOption[];
+        responsibilities: FiscalOption[];
+    } | null;
     credit: {
         enabled: boolean;
         blocked: boolean;
@@ -77,18 +88,35 @@ export default function StorefrontCheckout({
     coupon,
     customer,
     storeCredit,
+    einvoice,
     credit,
 }: CheckoutProps) {
     const pageErrors = (usePage().props.errors ?? {}) as Record<string, string>;
 
-    const { data, setData, post, processing, errors } = useForm({
+    const { data, setData, post, processing, errors, transform } = useForm({
         delivery_address: [customer.address, customer.neighborhood].filter(Boolean).join(', '),
         delivery_notes: customer.delivery_notes ?? '',
         zone: zone ?? (zones.length > 0 ? zones[0].index : null),
         slot: slots.find((slot) => !slot.full)?.key ?? '',
         payment_method_id: (paymentGroupsWithStoreCredit ?? paymentGroups)[0]?.methods[0]?.id ?? null,
         use_store_credit: storeCredit > 0,
+        invoice_requested: false as boolean,
+        invoice: invoiceForm(einvoice?.data),
     });
+
+    // Sin la casilla, los datos de facturación no viajan: el pedido sale a consumidor final.
+    transform((current) => {
+        if (current.invoice_requested && einvoice) {
+            return current;
+        }
+
+        const { invoice, ...rest } = current;
+        void invoice;
+
+        return { ...rest, invoice_requested: false } as typeof current;
+    });
+
+    const invoiceFieldErrors = invoiceErrors(pageErrors);
 
     const groups = data.use_store_credit && paymentGroupsWithStoreCredit ? paymentGroupsWithStoreCredit : paymentGroups;
     const methods = groups.flatMap((group) => group.methods);
@@ -340,6 +368,42 @@ export default function StorefrontCheckout({
                             <p className="mt-2 text-[12px] font-medium text-[var(--danger)]">{errors.payment_method_id ?? pageErrors.payment_method}</p>
                         )}
                     </section>
+
+                    {einvoice && (
+                        <section className="rounded-[14px] border border-[var(--line)] bg-[var(--surface)] p-4">
+                            <label className="flex cursor-pointer items-start gap-2.5 text-[13.5px]">
+                                <input
+                                    type="checkbox"
+                                    className="mt-0.5 size-4 accent-[var(--accent)]"
+                                    checked={data.invoice_requested}
+                                    onChange={(event) => setData('invoice_requested', event.target.checked)}
+                                />
+                                <span>
+                                    <span className="block font-semibold">Necesito factura electrónica a mi nombre o al de mi empresa</span>
+                                    <span className="block text-[12px] text-[var(--muted)]">
+                                        {data.invoice_requested
+                                            ? 'Te llega al correo cuando entreguemos el pedido. Revisa que los datos coincidan con el RUT.'
+                                            : 'Si no la pides, la factura sale a consumidor final.'}
+                                    </span>
+                                </span>
+                            </label>
+
+                            {data.invoice_requested && (
+                                <div className="mt-4">
+                                    <InvoiceDataForm
+                                        value={data.invoice}
+                                        onChange={(next) => setData('invoice', next)}
+                                        errors={invoiceFieldErrors}
+                                        documentTypes={einvoice.document_types}
+                                        personTypes={einvoice.person_types}
+                                        responsibilities={einvoice.responsibilities}
+                                        municipalityLabel={einvoice.municipality_label}
+                                        municipalityEndpoint={route('storefront.municipalities')}
+                                    />
+                                </div>
+                            )}
+                        </section>
+                    )}
                 </div>
 
                 <section className="rounded-[14px] border border-[var(--line)] bg-[var(--surface)] p-4 lg:sticky lg:top-24">

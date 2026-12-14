@@ -18,6 +18,9 @@ class AccessLog extends Model
     /** Tenia el permiso, pero el plan de su empresa no lo incluye. */
     public const ACTION_PLAN_DENIED = 'plan_denied';
 
+    /** Alguien empezó, activó o apagó la facturación electrónica de la empresa. */
+    public const ACTION_EINVOICING_STATUS = 'einvoicing_status';
+
     protected $fillable = ['company_id', 'user_id', 'action', 'ip', 'user_agent', 'context'];
 
     protected function casts(): array

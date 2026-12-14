@@ -1,12 +1,15 @@
-import { router, useForm } from '@inertiajs/react';
+import { router, useForm, usePage } from '@inertiajs/react';
 import { ArrowLeftIcon, PlusIcon, TrashIcon } from '@phosphor-icons/react';
 import { type FormEvent, useMemo, useState } from 'react';
+import type { FiscalOption } from '@/components/fiscal/FiscalBuyerFields';
+import { InvoiceDataForm } from '@/components/fiscal/InvoiceDataForm';
 import { Button, ButtonLink } from '@/components/ui/Button';
 import { Card, CardHeader } from '@/components/ui/Card';
-import { Input, Select, Textarea } from '@/components/ui/Field';
+import { Input, Select, Textarea, Toggle } from '@/components/ui/Field';
 import { PageHeader, SearchInput } from '@/components/ui/Misc';
 import { EmptyState, Table, TBody, TD, TH, THead, TR } from '@/components/ui/Table';
 import AppLayout from '@/layouts/AppLayout';
+import { type FiscalBuyerData, type InvoiceForm, invoiceErrors, invoiceForm } from '@/lib/einvoicing';
 import { money, number, UNIT_SHORT } from '@/lib/format';
 
 interface ProductOption {
@@ -29,6 +32,8 @@ interface CustomerOption {
     label: string;
     address: string;
     notes: string | null;
+    /** Sus datos de facturación para prellenar; solo con la empresa facturando. */
+    fiscal: FiscalBuyerData | null;
 }
 
 interface OrderFormProps {
@@ -40,6 +45,8 @@ interface OrderFormProps {
     store: { id: number; name: string } | null;
     /** Los medios de la tienda de la sede sin pasarela (Medios de pago): un pedido de mostrador se paga al recibir. */
     paymentMethods: { value: number; label: string; kind: string }[];
+    /** La opción «Factura electrónica»; null si la empresa no factura. */
+    einvoice: { document_types: FiscalOption[]; person_types: FiscalOption[]; responsibilities: FiscalOption[] } | null;
 }
 
 interface Line {
@@ -62,11 +69,13 @@ const POLICIES = [
     { value: 'remove', label: 'Quitar del pedido' },
 ];
 
-export default function OrderForm({ customers, products, services, slots, deliveryFee, store, paymentMethods }: OrderFormProps) {
+export default function OrderForm({ customers, products, services, slots, deliveryFee, store, paymentMethods, einvoice }: OrderFormProps) {
     const [lines, setLines] = useState<Line[]>([]);
     const [search, setSearch] = useState('');
+    const [invoiceRequested, setInvoiceRequested] = useState(false);
+    const [invoice, setInvoice] = useState<InvoiceForm>(() => invoiceForm(null));
 
-    const { data, setData, processing, errors } = useForm({
+    const { data, setData, processing, errors: formErrors } = useForm({
         customer_id: '' as number | string,
         delivery_address: '',
         delivery_notes: '',
@@ -76,6 +85,21 @@ export default function OrderForm({ customers, products, services, slots, delive
         delivery_fee: deliveryFee,
         items: [] as { product_id: number | null; service_id: number | null; quantity: number; substitution_policy: string }[],
     });
+
+    // El formulario se manda con `router.post`: los errores del servidor llegan por la página.
+    const pageErrors = (usePage().props.errors ?? {}) as Record<string, string>;
+    const errors = { ...pageErrors, ...formErrors } as typeof formErrors;
+    const invoiceFieldErrors = invoiceErrors(pageErrors);
+    const customerFiscal = (value: number | string) => customers.find((customer) => String(customer.value) === String(value))?.fiscal ?? null;
+
+    const toggleInvoice = (checked: boolean) => {
+        setInvoiceRequested(checked);
+
+        // Al encenderla se prellena con la ficha del cliente elegido.
+        if (checked) {
+            setInvoice(invoiceForm(customerFiscal(data.customer_id)));
+        }
+    };
 
     const subtotal = useMemo(() => lines.reduce((sum, line) => sum + Math.round(line.quantity * line.price), 0), [lines]);
 
@@ -133,6 +157,10 @@ export default function OrderForm({ customers, products, services, slots, delive
         setData('customer_id', value);
         const found = customers.find((customer) => String(customer.value) === value);
 
+        if (invoiceRequested) {
+            setInvoice(invoiceForm(found?.fiscal ?? null));
+        }
+
         if (found) {
             setData((current) => ({
                 ...current,
@@ -166,6 +194,8 @@ export default function OrderForm({ customers, products, services, slots, delive
                     quantity: line.quantity,
                     substitution_policy: line.substitution_policy,
                 })),
+                // Sin la opción, los datos de facturación no viajan: sale a consumidor final.
+                ...(einvoice && invoiceRequested ? { invoice_requested: true, invoice: { ...invoice } } : {}),
             },
             { preserveScroll: true },
         );
@@ -291,6 +321,30 @@ export default function OrderForm({ customers, products, services, slots, delive
                         )}
                         {errors.items && <p className="mt-2 text-[0.78125rem] font-medium text-[var(--danger)]">{errors.items}</p>}
                     </Card>
+
+                    {einvoice && (
+                        <Card>
+                            <CardHeader title="Factura electrónica" description="Si no se pide, la venta del pedido sale a consumidor final." />
+                            <Toggle
+                                checked={invoiceRequested}
+                                onChange={toggleInvoice}
+                                label="Factura a nombre del cliente o de su empresa"
+                                hint="Se emite al entregar el pedido, con estos datos. No cambia la ficha del cliente."
+                            />
+                            {invoiceRequested && (
+                                <div className="mt-4">
+                                    <InvoiceDataForm
+                                        value={invoice}
+                                        onChange={setInvoice}
+                                        errors={invoiceFieldErrors}
+                                        documentTypes={einvoice.document_types}
+                                        personTypes={einvoice.person_types}
+                                        responsibilities={einvoice.responsibilities}
+                                    />
+                                </div>
+                            )}
+                        </Card>
+                    )}
                 </div>
 
                 <div className="flex flex-col gap-4">

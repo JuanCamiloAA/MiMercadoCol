@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Fiscal\MunicipalityController;
 use App\Http\Controllers\Storefront\CartController;
 use App\Http\Controllers\Storefront\CatalogController;
 use App\Http\Controllers\Storefront\CheckoutController;
@@ -73,6 +74,11 @@ Route::prefix('tienda')->name('storefront.')->middleware('storefront.available')
         Route::get('pago/en-linea/{reference}/estado', [OnlinePaymentController::class, 'status'])->where('reference', 'PAY-[A-Z0-9]+')->middleware('throttle:60,1')->name('payments.status');
         Route::get('pedidos', [OrderTrackingController::class, 'index'])->name('orders.index');
         Route::get('pedido/{order}', [OrderTrackingController::class, 'show'])->name('orders.show');
+        // La factura electronica del pedido entregado: solo al dueño, y solo la aceptada.
+        Route::get('pedido/{order}/factura', [OrderTrackingController::class, 'invoice'])->name('orders.invoice');
+        // El buscador de municipios del DANE para los datos de facturacion del checkout.
+        // `municipios` va en `Company::RESERVED_SLUGS`.
+        Route::get('municipios', [MunicipalityController::class, 'search'])->middleware('throttle:60,1')->name('municipalities');
         // Devoluciones: el cliente las pide sobre un pedido entregado y ve como van.
         Route::get('pedido/{order}/devolucion', [CustomerReturnRequestController::class, 'create'])->name('returns.create');
         Route::post('pedido/{order}/devolucion', [CustomerReturnRequestController::class, 'store'])->middleware('throttle:10,1')->name('returns.store');

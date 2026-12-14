@@ -69,6 +69,7 @@ export interface ServiceFormData {
     online_price: number | null;
     cost: number | null;
     tax_rate: number;
+    vat_treatment: string;
     pricing_mode: PricingMode;
     open_price: boolean;
     is_active: boolean;
