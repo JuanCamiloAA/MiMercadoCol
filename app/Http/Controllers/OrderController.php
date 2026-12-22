@@ -413,7 +413,7 @@ class OrderController extends Controller
         return User::query()
             ->where('company_id', $companyId)
             ->where('is_active', true)
-            ->whereHas('stores', fn ($query) => $query->where('stores.id', $storeId))
+            ->worksAt($storeId)
             ->orderBy('name')
             ->get()
             ->filter(fn (User $user) => $user->can('orders.show.collect') || $user->can('orders.show.status'))

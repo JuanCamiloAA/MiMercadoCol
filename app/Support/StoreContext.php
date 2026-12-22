@@ -47,6 +47,7 @@ final class StoreContext
         }
 
         // Sin sedes asignadas se asume la de su ficha de empleado, y si no hay, todas las de la empresa.
+        // `User::scopeWorksAt` repite esta regla para las listas de cajeros y domiciliarios.
         if ($user->employee?->store_id) {
             return $query->where('stores.id', $user->employee->store_id)->get();
         }

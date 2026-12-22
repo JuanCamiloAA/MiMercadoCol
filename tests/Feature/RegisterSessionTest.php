@@ -5,10 +5,13 @@ namespace Tests\Feature;
 use App\Models\CashMovement;
 use App\Models\RegisterSession;
 use App\Models\SalePayment;
+use App\Models\Store;
 use App\Services\RegisterSessionService;
 use App\Services\SaleService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
+use Inertia\Testing\AssertableInertia;
 use Tests\Concerns\CreatesCompanyEnvironment;
 use Tests\TestCase;
 
@@ -124,5 +127,60 @@ class RegisterSessionTest extends TestCase
             ->withSession($this->withActiveStore())
             ->get(route('pos.index'))
             ->assertRedirect(route('registers.opening.create'));
+    }
+
+    public function test_el_administrador_sin_sedes_asignadas_abre_caja(): void
+    {
+        // Asi nace el administrador de una empresa nueva (`CompanyProvisioner`): sin sedes asignadas,
+        // entra a todas. La lista de cajeros tiene que verlo igual que lo ve `StoreContext`.
+        $admin = $this->makeUser('admin', ['pos_pin' => Hash::make('1234')]);
+        $admin->stores()->sync([]);
+
+        $elsewhere = Store::query()->withoutGlobalScopes()->create([
+            'company_id' => $this->company->id,
+            'name' => 'Laureles',
+            'code' => 'LAU',
+            'opens_at' => '07:00:00',
+            'closes_at' => '21:00:00',
+            'is_active' => true,
+        ]);
+
+        $assignedElsewhere = $this->makeUser('cajero');
+        $assignedElsewhere->stores()->sync([$elsewhere->id]);
+
+        $employeeElsewhere = $this->makeUser('cajero', ['employee_id' => $this->makeEmployee(['store_id' => $elsewhere->id])->id]);
+        $employeeElsewhere->stores()->sync([]);
+
+        $employeeHere = $this->makeUser('cajero', ['employee_id' => $this->makeEmployee()->id]);
+        $employeeHere->stores()->sync([]);
+
+        $this->actingAs($admin)
+            ->withSession($this->withActiveStore())
+            ->get(route('registers.opening.create'))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('cashiers', function ($cashiers) use ($admin, $employeeHere, $assignedElsewhere, $employeeElsewhere) {
+                $ids = collect($cashiers)->pluck('id');
+
+                return $ids->contains($admin->id)
+                    && $ids->contains($employeeHere->id)
+                    && ! $ids->contains($assignedElsewhere->id)
+                    && ! $ids->contains($employeeElsewhere->id);
+            }));
+
+        $this->actingAs($admin)
+            ->withSession($this->withActiveStore())
+            ->post(route('registers.opening.store'), [
+                'register_id' => $this->register->id,
+                'user_id' => $admin->id,
+                'pin' => '1234',
+                'breakdown' => ['50000' => 4],
+            ])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect(route('pos.index'));
+
+        $this->assertSame(
+            $admin->id,
+            RegisterSession::query()->withoutGlobalScopes()->where('status', 'open')->value('user_id'),
+        );
     }
 }

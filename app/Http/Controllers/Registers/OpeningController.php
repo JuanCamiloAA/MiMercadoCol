@@ -51,7 +51,7 @@ class OpeningController extends Controller
         $cashiers = User::query()
             ->where('company_id', $companyId)
             ->where('is_active', true)
-            ->whereHas('stores', fn ($query) => $query->where('stores.id', $storeId))
+            ->worksAt($storeId)
             ->orderBy('name')
             ->get()
             ->filter(fn (User $user) => $user->can('registers.open.create'))

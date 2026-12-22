@@ -182,6 +182,30 @@ class User extends Authenticatable
         return $query->where('is_active', true);
     }
 
+    /**
+     * Quien trabaja en esa sede, con la misma regla de `StoreContext::availableStores`: sus sedes
+     * asignadas; sin ninguna, la de su ficha de empleado; sin ficha (o ficha sin sede), todas.
+     *
+     * Las listas de cajeros y domiciliarios exigian la sede asignada y dejaban por fuera al
+     * administrador que nace sin sedes (`CompanyProvisioner`): entraba a la sede pero no podia
+     * abrir caja en ella. Si cambias una regla, cambia la otra.
+     */
+    public function scopeWorksAt(Builder $query, int $storeId): Builder
+    {
+        return $query->where(function (Builder $inner) use ($storeId) {
+            $inner->whereHas('stores', fn (Builder $stores) => $stores->where('stores.id', $storeId))
+                ->orWhere(function (Builder $unassigned) use ($storeId) {
+                    $unassigned
+                        ->whereDoesntHave('stores', fn (Builder $stores) => $stores->where('stores.is_active', true))
+                        ->where(function (Builder $byEmployee) use ($storeId) {
+                            $byEmployee
+                                ->whereHas('employee', fn (Builder $employee) => $employee->where('store_id', $storeId))
+                                ->orWhereDoesntHave('employee', fn (Builder $employee) => $employee->whereNotNull('store_id'));
+                        });
+                });
+        });
+    }
+
     /** Los super usuarios: el rol global `super_admin`, el mismo que revisa `isSuperAdmin()`. */
     public function scopeSuperAdmins(Builder $query): Builder
     {

@@ -117,7 +117,7 @@ export default function PosOpening({ store, registers, cashiers, denominations, 
 
                             <div className={cn('mt-4 flex flex-wrap items-start gap-5', !needsPin && 'hidden')}>
                                 <div>
-                                    <p className="mb-2 text-[0.8125rem] font-medium">PIN de {selectedCashier?.name ?? 'el cajero'}</p>
+                                    <p className="mb-2 text-[0.8125rem] font-medium">{selectedCashier ? `PIN de ${selectedCashier.name}` : 'PIN del cajero'}</p>
                                     <div className="flex gap-2">
                                         {[0, 1, 2, 3].map((index) => (
                                             <span
