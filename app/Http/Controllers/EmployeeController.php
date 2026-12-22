@@ -10,6 +10,7 @@ use App\Models\Sale;
 use App\Models\Store;
 use App\Models\User;
 use App\Services\EmployeeAccessService;
+use App\Services\EmployeePinService;
 use App\Support\TenantContext;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
@@ -21,7 +22,10 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class EmployeeController extends Controller
 {
-    public function __construct(protected EmployeeAccessService $access) {}
+    public function __construct(
+        protected EmployeeAccessService $access,
+        protected EmployeePinService $pins,
+    ) {}
 
     public function index(Request $request): Response
     {
@@ -78,20 +82,29 @@ class EmployeeController extends Controller
         $companyId = TenantContext::requireCompanyId();
         $validated = $request->validated();
 
-        $employee = Employee::create(array_merge(
-            collect($validated)->except(['create_access', 'access_email', 'access_role', 'access_pin'])->all(),
-            ['company_id' => $companyId, 'status' => Employee::STATUS_ACTIVE]
-        ));
+        // Una sola transaccion: si el PIN ya es de otra persona, no queda la ficha creada a medias
+        // y al reenviar el formulario no sale repetida.
+        [$employee, $result] = DB::transaction(function () use ($validated, $companyId, $request) {
+            $employee = Employee::create(array_merge(
+                collect($validated)->except(['create_access', 'access_email', 'access_role', 'access_pin'])->all(),
+                ['company_id' => $companyId, 'status' => Employee::STATUS_ACTIVE]
+            ));
 
-        if (! empty($validated['create_access'])) {
-            $result = $this->access->createAccount(
-                $employee,
-                $validated['access_email'],
-                $validated['access_role'],
-                $request->user(),
-                $validated['access_pin'] ?? null,
-            );
+            if (! empty($validated['create_access'])) {
+                return [$employee, $this->access->createAccount(
+                    $employee,
+                    $validated['access_email'],
+                    $validated['access_role'],
+                    $request->user(),
+                    $validated['access_pin'] ?? null,
+                    'access_pin',
+                )];
+            }
 
+            return [$employee, null];
+        });
+
+        if ($result !== null) {
             return redirect()->route('employees.show', $employee)
                 ->with('success', 'El empleado y su cuenta de acceso quedaron creados.')
                 ->with('temporary_password', $result['password']);
@@ -119,6 +132,9 @@ class EmployeeController extends Controller
             ]),
             'performance' => $this->performance($employee),
             'roles' => $this->roleOptions($employee->company_id),
+            'linkableUsers' => ! $employee->user && request()->user()->can('employees.access.link')
+                ? $this->linkableUsers($employee->company_id)
+                : [],
         ]);
     }
 
@@ -169,7 +185,11 @@ class EmployeeController extends Controller
             return back()->with('error', 'Ese empleado tiene una cuenta de acceso: desactivalo en vez de eliminarlo.');
         }
 
-        $employee->delete();
+        DB::transaction(function () use ($employee) {
+            // La ficha borrada sigue en la tabla: sin esto su PIN no se podria volver a usar.
+            $this->pins->clear($employee);
+            $employee->delete();
+        });
 
         return redirect()->route('employees.index')->with('success', 'El empleado quedo eliminado.');
     }
@@ -256,6 +276,7 @@ class EmployeeController extends Controller
             'position' => $employee->position,
             'hired_at' => $employee->hired_at?->toDateString(),
             'status' => $employee->status,
+            'has_pin' => $employee->hasPin(),
             'store' => $employee->store ? ['id' => $employee->store->id, 'name' => $employee->store->name] : null,
             'user' => $user ? [
                 'id' => $user->id,
@@ -342,6 +363,30 @@ class EmployeeController extends Controller
             ->orderBy('name')
             ->get()
             ->map(fn (Store $store) => ['value' => $store->id, 'label' => $store->name])
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Cuentas de la empresa que todavia no son de ninguna ficha.
+     *
+     * @return list<array{value: int, label: string, email: string, is_active: bool}>
+     */
+    protected function linkableUsers(int $companyId): array
+    {
+        return User::query()
+            ->where('company_id', $companyId)
+            ->whereNull('employee_id')
+            ->whereNotIn('id', User::query()->superAdmins()->select('users.id'))
+            ->orderBy('name')
+            ->orderBy('last_name')
+            ->get(['id', 'name', 'last_name', 'email', 'is_active'])
+            ->map(fn (User $user) => [
+                'value' => $user->id,
+                'label' => trim($user->name.' '.$user->last_name),
+                'email' => $user->email,
+                'is_active' => (bool) $user->is_active,
+            ])
             ->values()
             ->all();
     }

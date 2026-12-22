@@ -30,6 +30,12 @@ class Employee extends Model
         'position', 'contract_type', 'hired_at', 'terminated_at', 'work_schedule', 'status', 'photo',
     ];
 
+    /**
+     * El PIN no es asignable en masa: solo lo escribe `EmployeePinService`, que mantiene la huella
+     * y la cuenta al dia.
+     */
+    protected $hidden = ['pos_pin', 'pos_pin_digest'];
+
     protected function casts(): array
     {
         return [
@@ -58,5 +64,27 @@ class Employee extends Model
     public function scopeActive(Builder $query): Builder
     {
         return $query->where('status', self::STATUS_ACTIVE);
+    }
+
+    /**
+     * Las fichas a las que la caja de una sede le puede atribuir una venta: la lista de vendedores
+     * y la busqueda por PIN salen de aqui, asi el PIN no encuentra a alguien que la lista no muestra.
+     *
+     * @return Builder<Employee>
+     */
+    public static function sellersAt(int $companyId, int $storeId): Builder
+    {
+        return static::query()
+            ->where('company_id', $companyId)
+            ->where('status', self::STATUS_ACTIVE)
+            ->where('store_id', $storeId);
+    }
+
+    /** Con cuenta, el PIN es el de la cuenta; sin cuenta, el de la ficha. */
+    public function hasPin(): bool
+    {
+        return $this->user
+            ? $this->user->pos_pin !== null
+            : $this->pos_pin_digest !== null;
     }
 }

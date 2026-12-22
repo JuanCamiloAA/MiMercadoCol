@@ -61,6 +61,7 @@ use App\Http\Controllers\Pos\FiscalBuyerController as PosFiscalBuyerController;
 use App\Http\Controllers\Pos\HeldSaleController;
 use App\Http\Controllers\Pos\ReturnController as PosReturnController;
 use App\Http\Controllers\Pos\SaleController as PosSaleController;
+use App\Http\Controllers\Pos\SellerController as PosSellerController;
 use App\Http\Controllers\ProductAttributeController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\ProductFamilyController;
@@ -255,6 +256,7 @@ Route::middleware(['auth', 'verified.company', 'force.password.change'])->group(
         Route::get('pos/ventas-recientes', [PosSaleController::class, 'recent'])->middleware('permission:pos.sale.view')->name('pos.sales.recent');
         Route::post('pos/ventas', [PosSaleController::class, 'store'])->middleware('permission:pos.sale.create')->name('pos.sales.store');
         Route::post('pos/autorizacion', [PosAuthorizationController::class, 'store'])->middleware('permission:pos.sale.view')->name('pos.authorization');
+        Route::post('pos/vendedor', [PosSellerController::class, 'identify'])->middleware('permission:pos.sale.create')->name('pos.seller');
         Route::post('pos/ventas/{sale}/anular', [PosSaleController::class, 'cancel'])->middleware('permission:pos.sale.cancel')->name('pos.sales.cancel');
         Route::get('pos/ventas/{sale}/tiquete', [PosSaleController::class, 'receipt'])->middleware('permission:pos.sale.view')->name('pos.sales.receipt');
         Route::get('pos/ventas/{sale}/imprimir', [PosSaleController::class, 'printReceipt'])->middleware('permission:pos.sale.view')->name('pos.sales.print');
@@ -602,6 +604,8 @@ Route::middleware(['auth', 'verified.company', 'force.password.change'])->group(
         Route::patch('empleados/{employee}/acceso/rol', [EmployeeAccessController::class, 'changeRole'])->middleware('permission:employees.access.change_role')->name('employees.access.change_role');
         Route::post('empleados/{employee}/acceso/clave', [EmployeeAccessController::class, 'resetPassword'])->middleware('permission:employees.access.reset_password')->name('employees.access.reset_password');
         Route::post('empleados/{employee}/acceso/pin', [EmployeeAccessController::class, 'resetPin'])->middleware('permission:employees.access.reset_pin')->name('employees.access.reset_pin');
+        Route::post('empleados/{employee}/acceso/vincular', [EmployeeAccessController::class, 'link'])->middleware('permission:employees.access.link')->name('employees.access.link');
+        Route::delete('empleados/{employee}/acceso/vincular', [EmployeeAccessController::class, 'unlink'])->middleware('permission:employees.access.link')->name('employees.access.unlink');
 
         // Usuarios
         Route::get('usuarios', [UserController::class, 'index'])->middleware('permission:users.index.view')->name('users.index');

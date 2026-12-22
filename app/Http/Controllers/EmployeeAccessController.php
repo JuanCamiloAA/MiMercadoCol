@@ -74,18 +74,45 @@ class EmployeeAccessController extends Controller
             ->with('temporary_password', $password);
     }
 
+    /** Tenga cuenta o no: sin cuenta, el PIN le sirve para identificarse como vendedor al cobrar. */
     public function resetPin(Request $request, Employee $employee): RedirectResponse
     {
         $this->authorizeCompany($employee);
 
         $validated = $request->validate(
             ['pin' => ['required', 'digits:4']],
-            ['pin.required' => 'Escribe el PIN.', 'pin.digits' => 'El PIN debe tener 4 digitos.']
+            ['pin.required' => 'Escribe el PIN.', 'pin.digits' => 'El PIN debe tener 4 dígitos.']
         );
 
-        $this->access->resetPin($employee, $validated['pin']);
+        $this->access->setPin($employee, $validated['pin']);
 
-        return back()->with('success', 'El PIN de caja quedo actualizado.');
+        return back()->with('success', 'El PIN de caja quedó guardado.');
+    }
+
+    public function link(Request $request, Employee $employee): RedirectResponse
+    {
+        $this->authorizeCompany($employee);
+
+        $validated = $request->validate([
+            'user_id' => ['required', 'integer'],
+            'pin' => ['nullable', 'digits:4'],
+        ], [
+            'user_id.required' => 'Elige el usuario.',
+            'pin.digits' => 'El PIN debe tener 4 dígitos.',
+        ]);
+
+        $this->access->linkAccount($employee, (int) $validated['user_id'], $validated['pin'] ?? null);
+
+        return back()->with('success', 'El empleado quedó vinculado a la cuenta.');
+    }
+
+    public function unlink(Employee $employee): RedirectResponse
+    {
+        $this->authorizeCompany($employee);
+
+        $this->access->unlinkAccount($employee);
+
+        return back()->with('success', 'La cuenta quedó separada del empleado; sigue en Usuarios con su rol y su PIN.');
     }
 
     protected function authorizeCompany(Employee $employee): void

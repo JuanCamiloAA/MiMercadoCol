@@ -478,13 +478,14 @@ class PermissionHelper
                     'access' => [
                         'display' => 'Acceso al sistema',
                         'route' => 'employees.show',
-                        'actions' => ['create', 'toggle', 'change_role', 'reset_password', 'reset_pin'],
+                        'actions' => ['create', 'link', 'toggle', 'change_role', 'reset_password', 'reset_pin'],
                         'labels' => [
                             'create' => 'Crear la cuenta de acceso',
+                            'link' => 'Vincular o desvincular un usuario existente',
                             'toggle' => 'Activar o desactivar el acceso',
                             'change_role' => 'Cambiar el rol de la cuenta',
                             'reset_password' => 'Restablecer la contrasena',
-                            'reset_pin' => 'Restablecer el PIN de caja',
+                            'reset_pin' => 'Definir o cambiar el PIN de caja',
                         ],
                     ],
                 ],
@@ -1247,6 +1248,9 @@ class PermissionHelper
             'settings.membership.manage_payment',
             'products.index.delete',
             'credit.index.set_limit',
+            // Vincular una cuenta existente a una ficha deja restablecerle la clave desde Empleados:
+            // es administrar cuentas, igual que Usuarios.
+            'employees.access.link',
             // Agregar a un servicio un articulo que no trae cambia lo que se entrega: por defecto
             // solo el administrador; el cajero lo pide con PIN.
             'pos.sale.service_add',

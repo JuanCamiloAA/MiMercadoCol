@@ -18,12 +18,15 @@ use Illuminate\Validation\ValidationException;
  */
 class EmployeeAccessService
 {
-    public function __construct(protected UserPermissionService $permissions) {}
+    public function __construct(
+        protected UserPermissionService $permissions,
+        protected EmployeePinService $pins,
+    ) {}
 
     /**
      * @return array{user: User, password: string}
      */
-    public function createAccount(Employee $employee, string $email, string $roleName, User $actor, ?string $pin = null): array
+    public function createAccount(Employee $employee, string $email, string $roleName, User $actor, ?string $pin = null, string $pinField = 'pin'): array
     {
         if ($employee->user) {
             throw ValidationException::withMessages([
@@ -41,7 +44,7 @@ class EmployeeAccessService
 
         $password = $this->temporaryPassword();
 
-        $user = DB::transaction(function () use ($employee, $email, $role, $actor, $pin, $password) {
+        $user = DB::transaction(function () use ($employee, $email, $role, $actor, $pin, $pinField, $password) {
             $user = User::create([
                 'company_id' => $employee->company_id,
                 'employee_id' => $employee->id,
@@ -52,7 +55,6 @@ class EmployeeAccessService
                 'phone' => $employee->phone,
                 'job_title' => $employee->position,
                 'password' => Hash::make($password),
-                'pos_pin' => $pin ? Hash::make($pin) : null,
                 'is_active' => true,
                 // La contrasena temporal se cambia en el primer ingreso: nadie mas debe conocerla.
                 'password_change_required' => true,
@@ -62,10 +64,71 @@ class EmployeeAccessService
             $this->permissions->applyRoleTemplate($user, $role, $actor);
             $user->stores()->sync([$employee->store_id]);
 
+            // El PIN que la ficha ya tenia pasa a la cuenta, salvo que se escriba otro.
+            $this->pins->adoptAccount($employee, $user, $pin, $pinField);
+
             return $user;
         });
 
         return ['user' => $user, 'password' => $password];
+    }
+
+    /**
+     * Enlaza la ficha con una cuenta que ya existe en la empresa.
+     *
+     * No toca el rol, los permisos ni las sedes de la cuenta: esos se administran en Usuarios.
+     * Solo la ficha y el PIN (ver `EmployeePinService::adoptAccount`).
+     */
+    public function linkAccount(Employee $employee, int $userId, ?string $pin = null): User
+    {
+        return DB::transaction(function () use ($employee, $userId, $pin) {
+            // Las dos filas bloqueadas: dos vinculaciones a la vez no pueden dejar una cuenta en dos fichas.
+            $employee = Employee::query()->withoutGlobalScopes()->lockForUpdate()->findOrFail($employee->id);
+
+            if (User::query()->where('employee_id', $employee->id)->exists()) {
+                throw ValidationException::withMessages([
+                    'user_id' => ['Ese empleado ya tiene una cuenta de acceso.'],
+                ]);
+            }
+
+            /** @var User|null $user */
+            $user = User::query()
+                ->where('company_id', $employee->company_id)
+                ->lockForUpdate()
+                ->find($userId);
+
+            if (! $user || $user->isSuperAdmin()) {
+                throw ValidationException::withMessages([
+                    'user_id' => ['Ese usuario no existe en la empresa.'],
+                ]);
+            }
+
+            if ($user->employee_id !== null) {
+                throw ValidationException::withMessages([
+                    'user_id' => ['Ese usuario ya está vinculado a otro empleado.'],
+                ]);
+            }
+
+            $user->forceFill(['employee_id' => $employee->id])->save();
+            $this->pins->adoptAccount($employee, $user, $pin);
+
+            return $user;
+        });
+    }
+
+    /**
+     * Separa la cuenta de la ficha. La cuenta sigue igual (rol, permisos, PIN); la ficha queda sin
+     * PIN, porque el que tenia era el de la cuenta.
+     */
+    public function unlinkAccount(Employee $employee): void
+    {
+        $user = $this->requireUser($employee);
+
+        DB::transaction(function () use ($employee, $user) {
+            $user->forceFill(['employee_id' => null])->save();
+            $employee->unsetRelation('user');
+            $this->pins->clear($employee);
+        });
     }
 
     public function toggle(Employee $employee): User
@@ -109,11 +172,10 @@ class EmployeeAccessService
         return $password;
     }
 
-    public function resetPin(Employee $employee, string $pin): void
+    /** Con cuenta o sin ella: sin cuenta, el PIN sirve para identificarse como vendedor al cobrar. */
+    public function setPin(Employee $employee, string $pin): void
     {
-        $user = $this->requireUser($employee);
-
-        $user->forceFill(['pos_pin' => Hash::make($pin)])->save();
+        $this->pins->assign($employee, $pin);
     }
 
     protected function requireUser(Employee $employee): User

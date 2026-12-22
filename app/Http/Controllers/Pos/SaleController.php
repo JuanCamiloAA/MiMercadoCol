@@ -201,21 +201,23 @@ class SaleController extends Controller
      * tiene cuenta para entrar al sistema igual puede quedar como vendedor: la venta es suya
      * aunque el tiquete lo cobre otro.
      *
-     * @return list<array{value: int, label: string, position: string|null}>
+     * `has_pin` solo dice si el cobro debe ofrecer «PIN del asesor»: con nadie que lo tenga, el
+     * campo no se pinta.
+     *
+     * @return list<array{value: int, label: string, position: string|null, has_pin: bool}>
      */
     protected function sellerOptions(int $companyId, int $storeId): array
     {
-        return Employee::query()
-            ->where('company_id', $companyId)
-            ->where('status', Employee::STATUS_ACTIVE)
-            ->where('store_id', $storeId)
+        return Employee::sellersAt($companyId, $storeId)
+            ->with('user:id,employee_id,pos_pin')
             ->orderBy('first_name')
             ->orderBy('last_name')
-            ->get(['id', 'first_name', 'last_name', 'position'])
+            ->get(['id', 'first_name', 'last_name', 'position', 'pos_pin_digest'])
             ->map(fn (Employee $employee) => [
                 'value' => $employee->id,
                 'label' => trim($employee->first_name.' '.$employee->last_name),
                 'position' => $employee->position,
+                'has_pin' => $employee->hasPin(),
             ])
             ->all();
     }

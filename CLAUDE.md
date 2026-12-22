@@ -155,6 +155,15 @@ leyendo el código.
   `clearTicket` queda para después de cobrar o suspender, sin aviso. Si agregas otra acción manual que
   borre el tiquete, pásala también por `offerUndo`. Deshacer nunca pisa un tiquete nuevo: el aviso se
   va en cuanto se escanea, se elige cliente o se abre otro cambio.
+- **PIN de caja**: una persona tiene uno solo. Con cuenta vive en `users.pos_pin` (abrir caja, autorizar); sin
+  cuenta, en `employees.pos_pin`, y le sirve para identificarse como vendedor al cobrar (`POST /pos/vendedor`). La
+  ficha guarda ademas `pos_pin_digest` (HMAC con `APP_KEY`, unico por empresa): la caja busca al vendedor por ahi,
+  porque bcrypt cuesta un cuarto de segundo por intento. Todo PIN de un empleado pasa por `EmployeePinService`
+  (`assign`; `adoptAccount` al crear o vincular la cuenta; `clear` al desvincular o borrar la ficha). Si escribes
+  `pos_pin` por otro lado, la huella queda vieja y el PIN anterior sigue identificando. Una cuenta con PIN y sin
+  huella (de antes) se prueba con bcrypt entre los vendedores de la sede y se completa al acertar. Rotar `APP_KEY`
+  deja sin PIN a los empleados sin cuenta. Vincular una cuenta existente (`employees.access.link`) es de
+  administrador: deja restablecerle la clave desde Empleados.
 - **Claves que se ven**: si una clave se guarda o viaja al servidor (`work_schedule.miercoles`, el país de
   la importación), no se le pone tilde; se separa la etiqueta (`DAY_LABELS` en `lib/work-days.ts`,
   `{ value, label }`).

@@ -282,7 +282,7 @@ export default function EmployeeForm({ mode, employee, stores, roles, canCreateA
                                     value={data.access_pin}
                                     onChange={(event) => setData('access_pin', event.target.value.replace(/\D/g, ''))}
                                     error={errors.access_pin}
-                                    hint="4 dígitos, solo si va a abrir caja."
+                                    hint="4 dígitos: abre caja y lo identifica como vendedor."
                                 />
                             </div>
                         )}

@@ -92,7 +92,7 @@ interface PaymentDialogProps {
      */
     fixedPayments?: PaymentLine[];
     /** Las fichas a las que se le puede atribuir la venta. Vacio oculta el selector. */
-    sellers?: { value: number; label: string; position: string | null }[];
+    sellers?: { value: number; label: string; position: string | null; has_pin?: boolean }[];
     seller?: number | null;
     onSellerChange?: (seller: number | null) => void;
     /**
@@ -939,22 +939,27 @@ export default function PaymentDialog({
                           * el ultimo dato que se sabe con certeza: al cerrar, no al empezar.
                           */}
                         {sellers && sellers.length > 0 && (
-                            <label className="flex flex-col gap-1.5">
-                                <span className="text-[0.78125rem] font-medium text-[var(--muted)]">Vendedor</span>
-                                <select
-                                    value={seller ?? ''}
-                                    onChange={(event) => onSellerChange?.(event.target.value === '' ? null : Number(event.target.value))}
-                                    className="h-12 rounded-control border border-[var(--line)] bg-[var(--surface-2)] px-3 text-[0.875rem] focus:border-[var(--accent)] focus:outline-none"
-                                >
-                                    <option value="">Sin asignar</option>
-                                    {sellers.map((option) => (
-                                        <option key={option.value} value={option.value}>
-                                            {option.label}
-                                            {option.position ? ` · ${option.position}` : ''}
-                                        </option>
-                                    ))}
-                                </select>
-                            </label>
+                            <div className="flex flex-col gap-1.5">
+                                <label className="flex flex-col gap-1.5">
+                                    <span className="text-[0.78125rem] font-medium text-[var(--muted)]">Vendedor</span>
+                                    <select
+                                        value={seller ?? ''}
+                                        onChange={(event) => onSellerChange?.(event.target.value === '' ? null : Number(event.target.value))}
+                                        className="h-12 rounded-control border border-[var(--line)] bg-[var(--surface-2)] px-3 text-[0.875rem] focus:border-[var(--accent)] focus:outline-none"
+                                    >
+                                        <option value="">Sin asignar</option>
+                                        {sellers.map((option) => (
+                                            <option key={option.value} value={option.value}>
+                                                {option.label}
+                                                {option.position ? ` · ${option.position}` : ''}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </label>
+                                {sellers.some((option) => option.has_pin) && (
+                                    <SellerPin ticketKey={ticketKey} seller={seller ?? null} onIdentified={(id) => onSellerChange?.(id)} />
+                                )}
+                            </div>
                         )}
 
                         <div className="mt-auto flex gap-2 pt-2">
@@ -968,6 +973,89 @@ export default function PaymentDialog({
                     </section>
                 </div>
             </div>
+        </div>
+    );
+}
+
+/**
+ * «PIN del asesor»: quien vendió escribe su PIN y la venta queda a su nombre.
+ *
+ * Solo cambia el vendedor elegido en la lista; la venta lo valida al guardarse como a cualquier
+ * otro. Se envía solo al completar los cuatro dígitos: el asesor no tiene que tocar nada más.
+ */
+function SellerPin({ ticketKey, seller, onIdentified }: { ticketKey: number; seller: number | null; onIdentified: (seller: number) => void }) {
+    const [pin, setPin] = useState('');
+    const [sending, setSending] = useState(false);
+    const [identified, setIdentified] = useState<{ id: number; label: string } | null>(null);
+    const [error, setError] = useState('');
+
+    useEffect(() => {
+        setPin('');
+        setIdentified(null);
+        setError('');
+    }, [ticketKey]);
+
+    const identify = async (value: string) => {
+        setSending(true);
+        setError('');
+
+        try {
+            const response = await fetch(route('pos.seller'), {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? '',
+                },
+                body: JSON.stringify({ pin: value }),
+            });
+
+            const payload = (await response.json().catch(() => ({}))) as { seller?: { value: number; label: string }; message?: string };
+
+            if (response.ok && payload.seller) {
+                setIdentified({ id: payload.seller.value, label: payload.seller.label });
+                onIdentified(payload.seller.value);
+            } else {
+                setIdentified(null);
+                setError(payload.message ?? 'No se pudo identificar al asesor.');
+            }
+        } catch {
+            setError('Sin conexión: elige el vendedor de la lista.');
+        } finally {
+            setPin('');
+            setSending(false);
+        }
+    };
+
+    // Si después lo cambian en la lista, el aviso ya no dice la verdad.
+    const confirmed = identified !== null && identified.id === seller;
+
+    return (
+        <div className="flex flex-col gap-1">
+            <label className="flex items-center justify-between gap-2">
+                <span className="text-[0.78125rem] text-[var(--muted)]">o PIN del asesor</span>
+                <input
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    maxLength={4}
+                    aria-label="PIN del asesor"
+                    value={pin}
+                    disabled={sending}
+                    onChange={(event) => {
+                        const next = event.target.value.replace(/\D/g, '').slice(0, 4);
+                        setPin(next);
+                        setError('');
+
+                        if (next.length === 4) {
+                            void identify(next);
+                        }
+                    }}
+                    className="h-10 w-28 rounded-control border border-[var(--line)] bg-[var(--surface-2)] px-3 text-center font-mono text-[0.875rem] tracking-[0.3em] focus:border-[var(--accent)] focus:outline-none disabled:opacity-60"
+                />
+            </label>
+            {confirmed && <p className="text-[0.75rem] text-[var(--accent)]">Venta a nombre de {identified.label}.</p>}
+            {error !== '' && <p className="text-[0.75rem] text-[var(--danger)]">{error}</p>}
         </div>
     );
 }

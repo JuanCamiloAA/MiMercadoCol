@@ -1,11 +1,11 @@
 import { Link, router, useForm, usePage } from '@inertiajs/react';
-import { ArrowLeftIcon, KeyIcon, PencilSimpleIcon, PlusIcon, ProhibitIcon, ShieldCheckIcon } from '@phosphor-icons/react';
+import { ArrowLeftIcon, KeyIcon, LinkBreakIcon, LinkSimpleIcon, PencilSimpleIcon, PlusIcon, ProhibitIcon, ShieldCheckIcon } from '@phosphor-icons/react';
 import { type FormEvent, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { Button, ButtonLink } from '@/components/ui/Button';
 import { Card, CardHeader, StatCard } from '@/components/ui/Card';
 import { Input, Select } from '@/components/ui/Field';
-import { Modal } from '@/components/ui/Modal';
+import { ConfirmDialog, Modal } from '@/components/ui/Modal';
 import { Avatar, Badge, PageHeader } from '@/components/ui/Misc';
 import AppLayout from '@/layouts/AppLayout';
 import { date, money, number } from '@/lib/format';
@@ -32,6 +32,8 @@ interface EmployeeShowProps {
         hired_at: string | null;
         terminated_at: string | null;
         status: string;
+        /** Con cuenta, el PIN de la cuenta; sin cuenta, el de la ficha. */
+        has_pin: boolean;
         work_schedule: Record<string, { start: string; end: string }>;
         store: { id: number; name: string } | null;
         user: {
@@ -46,12 +48,15 @@ interface EmployeeShowProps {
     };
     performance: { sales_total: number; tickets: number; has_account: boolean };
     roles: { value: string; label: string; color: string }[];
+    /** Cuentas de la empresa sin ficha. Vacio si ya tiene cuenta o si no hay permiso para vincular. */
+    linkableUsers: { value: number; label: string; email: string; is_active: boolean }[];
 }
 
-export default function EmployeeShow({ employee, performance, roles }: EmployeeShowProps) {
+export default function EmployeeShow({ employee, performance, roles, linkableUsers }: EmployeeShowProps) {
     const { can } = usePermission();
     const { flash } = usePage<PageProps>().props;
-    const [modal, setModal] = useState<'access' | 'role' | 'pin' | null>(null);
+    const [modal, setModal] = useState<'access' | 'link' | 'unlink' | 'role' | 'pin' | null>(null);
+    const [unlinking, setUnlinking] = useState(false);
 
     useEffect(() => {
         if (flash?.temporary_password) {
@@ -68,8 +73,32 @@ export default function EmployeeShow({ employee, performance, roles }: EmployeeS
         pin: '',
     });
 
+    const linkForm = useForm({ user_id: '', pin: '' });
     const roleForm = useForm({ role: employee.user?.role?.name ?? roles[0]?.value ?? '' });
     const pinForm = useForm({ pin: '' });
+
+    const submitLink = (event: FormEvent) => {
+        event.preventDefault();
+        linkForm.post(route('employees.access.link', employee.id), {
+            preserveScroll: true,
+            onSuccess: () => {
+                linkForm.reset();
+                setModal(null);
+            },
+        });
+    };
+
+    const unlink = () => {
+        router.delete(route('employees.access.unlink', employee.id), {
+            preserveScroll: true,
+            onStart: () => setUnlinking(true),
+            onFinish: () => setUnlinking(false),
+            onSuccess: () => setModal(null),
+        });
+    };
+
+    const canLink = can('employees.access.link') && linkableUsers.length > 0;
+    const pinAction = employee.has_pin ? 'Cambiar PIN' : 'Definir PIN';
 
     const submitAccess = (event: FormEvent) => {
         event.preventDefault();
@@ -200,18 +229,47 @@ export default function EmployeeShow({ employee, performance, roles }: EmployeeS
                             title="Acceso al sistema"
                             description="La cuenta con la que entra esta persona al sistema."
                             action={
-                                !employee.user && can('employees.access.create') ? (
-                                    <Button onClick={() => setModal('access')} icon={<PlusIcon size={16} weight="bold" />}>
-                                        Crear cuenta
-                                    </Button>
+                                !employee.user && (canLink || can('employees.access.create')) ? (
+                                    <div className="flex flex-wrap justify-end gap-2">
+                                        {canLink && (
+                                            <Button variant="secondary" onClick={() => setModal('link')} icon={<LinkSimpleIcon size={16} />}>
+                                                Vincular usuario
+                                            </Button>
+                                        )}
+                                        {can('employees.access.create') && (
+                                            <Button onClick={() => setModal('access')} icon={<PlusIcon size={16} weight="bold" />}>
+                                                Crear cuenta
+                                            </Button>
+                                        )}
+                                    </div>
                                 ) : undefined
                             }
                         />
 
                         {!employee.user ? (
-                            <p className="text-[0.8125rem] text-[var(--muted)]">
-                                Este empleado todavía no puede entrar al sistema. Crearle la cuenta le genera una contraseña temporal.
-                            </p>
+                            <div className="flex flex-col gap-4">
+                                <p className="text-[0.8125rem] text-[var(--muted)]">
+                                    Este empleado todavía no puede entrar al sistema. Crearle la cuenta le genera una contraseña temporal; si ya
+                                    tiene un usuario, vincúlalo.
+                                </p>
+                                <div className="grid gap-3 sm:grid-cols-2">
+                                    <InfoBox
+                                        label="PIN de caja"
+                                        value={employee.has_pin ? <Badge tone="accent">Definido</Badge> : <Badge tone="neutral">Sin PIN</Badge>}
+                                    />
+                                </div>
+                                <p className="text-[0.78125rem] text-[var(--muted)]">
+                                    Sin cuenta, el PIN le sirve para identificarse como vendedor al cobrar. Si después le creas o vinculas una
+                                    cuenta, el PIN pasa a la cuenta.
+                                </p>
+                                {can('employees.access.reset_pin') && (
+                                    <div className="flex flex-wrap gap-2 border-t border-[var(--line)] pt-4">
+                                        <Button variant="secondary" size="sm" icon={<KeyIcon size={15} />} onClick={() => setModal('pin')}>
+                                            {pinAction}
+                                        </Button>
+                                    </div>
+                                )}
+                            </div>
                         ) : (
                             <div className="flex flex-col gap-4">
                                 <div className="grid gap-3 sm:grid-cols-2">
@@ -265,13 +323,18 @@ export default function EmployeeShow({ employee, performance, roles }: EmployeeS
                                     )}
                                     {can('employees.access.reset_pin') && (
                                         <Button variant="secondary" size="sm" onClick={() => setModal('pin')}>
-                                            Restablecer PIN
+                                            {pinAction}
                                         </Button>
                                     )}
                                     {can('users.edit.permissions') && (
                                         <ButtonLink href={route('users.permissions', employee.user.id)} variant="ghost" size="sm">
                                             Ver permisos
                                         </ButtonLink>
+                                    )}
+                                    {can('employees.access.link') && (
+                                        <Button variant="ghost" size="sm" icon={<LinkBreakIcon size={15} />} onClick={() => setModal('unlink')}>
+                                            Desvincular
+                                        </Button>
                                     )}
                                 </div>
                             </div>
@@ -327,10 +390,71 @@ export default function EmployeeShow({ employee, performance, roles }: EmployeeS
                         value={accessForm.data.pin}
                         onChange={(event) => accessForm.setData('pin', event.target.value.replace(/\D/g, ''))}
                         error={accessForm.errors.pin}
-                        hint="4 dígitos, solo si va a abrir caja."
+                        hint={
+                            employee.has_pin
+                                ? '4 dígitos. Vacío conserva el PIN que ya tiene.'
+                                : '4 dígitos: abre caja y lo identifica como vendedor.'
+                        }
                     />
                 </form>
             </Modal>
+
+            <Modal
+                open={modal === 'link'}
+                onClose={() => setModal(null)}
+                title="Vincular un usuario existente"
+                description="La cuenta conserva su correo, su rol, sus permisos y sus sedes; solo queda unida a esta ficha."
+                footer={
+                    <>
+                        <Button variant="secondary" onClick={() => setModal(null)}>
+                            Cancelar
+                        </Button>
+                        <Button onClick={submitLink} loading={linkForm.processing} disabled={linkForm.data.user_id === ''}>
+                            Vincular
+                        </Button>
+                    </>
+                }
+            >
+                <form onSubmit={submitLink} className="flex flex-col gap-4">
+                    <Select
+                        label="Usuario"
+                        required
+                        placeholder="Elige el usuario"
+                        options={linkableUsers.map((user) => ({
+                            value: user.value,
+                            label: `${user.label} · ${user.email}${user.is_active ? '' : ' (desactivado)'}`,
+                        }))}
+                        value={linkForm.data.user_id}
+                        onChange={(event) => linkForm.setData('user_id', event.target.value)}
+                        error={linkForm.errors.user_id}
+                        hint="Solo aparecen las cuentas que no están unidas a otro empleado."
+                    />
+                    <Input
+                        label="PIN de caja"
+                        inputMode="numeric"
+                        maxLength={4}
+                        value={linkForm.data.pin}
+                        onChange={(event) => linkForm.setData('pin', event.target.value.replace(/\D/g, ''))}
+                        error={linkForm.errors.pin}
+                        hint="Opcional. Vacío: se queda el PIN de la cuenta; si la cuenta no tiene, toma el de esta ficha."
+                    />
+                </form>
+            </Modal>
+
+            <ConfirmDialog
+                open={modal === 'unlink'}
+                onClose={() => setModal(null)}
+                onConfirm={unlink}
+                loading={unlinking}
+                title="Desvincular la cuenta"
+                confirmLabel="Desvincular"
+                message={
+                    <>
+                        La cuenta <strong>{employee.user?.email}</strong> sigue en Usuarios, con su rol y su PIN. Esta ficha queda sin cuenta
+                        y sin PIN, y las ventas de una caja abierta con esa cuenta dejan de atribuírsele por defecto.
+                    </>
+                }
+            />
 
             <Modal
                 open={modal === 'role'}
@@ -363,7 +487,12 @@ export default function EmployeeShow({ employee, performance, roles }: EmployeeS
             <Modal
                 open={modal === 'pin'}
                 onClose={() => setModal(null)}
-                title="Restablecer el PIN de caja"
+                title={employee.has_pin ? 'Cambiar el PIN de caja' : 'Definir el PIN de caja'}
+                description={
+                    employee.user
+                        ? 'Es el PIN de la cuenta: con él abre caja, autoriza si su rol lo permite y se identifica como vendedor.'
+                        : 'Con este PIN se identifica como vendedor al cobrar. No puede ser el de otra persona de la empresa.'
+                }
                 footer={
                     <>
                         <Button variant="secondary" onClick={() => setModal(null)}>

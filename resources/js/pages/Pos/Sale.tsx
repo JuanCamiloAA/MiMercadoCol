@@ -213,6 +213,8 @@ export interface Seller {
     value: number;
     label: string;
     position: string | null;
+    /** Tiene PIN para identificarse al cobrar. Con nadie que lo tenga, el cobro no ofrece el campo. */
+    has_pin: boolean;
 }
 
 interface PosSaleProps {

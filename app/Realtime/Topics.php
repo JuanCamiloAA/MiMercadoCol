@@ -134,7 +134,8 @@ final class Topics
         'services' => ['services', 'products'],
         'storefront.catalog' => ['products', 'inventory', 'sales', 'promotions', 'services', 'purchases', 'transfers', 'storefront'],
         'storefront.newsletter' => ['newsletter'],
-        'employees' => ['employees', 'stores'],
+        // `users`: vincular una cuenta o cambiarle el PIN guarda la cuenta, no la ficha.
+        'employees' => ['employees', 'stores', 'users'],
         'users' => ['users', 'stores', 'employees'],
         'roles' => ['users'],
         'stores' => ['stores'],

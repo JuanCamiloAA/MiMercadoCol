@@ -7,6 +7,7 @@ use App\Models\Register;
 use App\Models\RegisterSession;
 use App\Models\Sale;
 use App\Models\User;
+use App\Services\EmployeePinService;
 use App\Services\RegisterSessionService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Inertia\Testing\AssertableInertia;
@@ -176,6 +177,20 @@ class PosSellerTest extends TestCase
                 ->where('session.is_own', false)
                 ->where('defaultSeller', $this->marcela->employee_id)
                 ->has('sellers')
+            );
+    }
+
+    public function test_la_lista_de_vendedores_dice_quien_tiene_pin(): void
+    {
+        $this->openRegister($this->marcela);
+        app(EmployeePinService::class)->assign($this->diana, '7531');
+
+        $this->as($this->marcela)->get(route('pos.index'))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('sellers', fn ($sellers) => collect($sellers)->firstWhere('value', $this->diana->id)['has_pin'] === true
+                    // Marcela tiene cuenta sin PIN: con cuenta manda el PIN de la cuenta.
+                    && collect($sellers)->firstWhere('value', $this->marcela->employee_id)['has_pin'] === false)
             );
     }
 
